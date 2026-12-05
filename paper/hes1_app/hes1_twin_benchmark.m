@@ -4,7 +4,9 @@
 %  Simulates a Hes1-type delayed negative-feedback model
 %      dM/dt = -a*M + b / (1 + (P(t-tau)/K0)^n)
 %      dP/dt =  c*M - d*P
-%  samples it like the experiment (every 0.5 h for 12 h), adds measurement
+%  discards a 40 h burn-in (no start-up transient), keeps the whole number
+%  of limit-cycle periods that fits in 12 h (zero net drift over the window,
+%  the setting RI-SINDy assumes), samples it about every 0.5 h, adds measurement
 %  noise (noise_level x SD of each clean series, at the sample times),
 %  spline-interpolates to dt = 0.05 h and fits the nine methods of
 %  hes1_comparisons.m with the same library [1, M, M^2, P, P^2, Hill],
@@ -46,54 +48,58 @@ K_check = 100;
 sr3 = struct('start', [1.5 4], 'p_lb', [0.5 1], 'p_ub', [10 20]);
 
 % Ground truths: a = d = 1.8 /h (half-life 23 min), K0 = 2.7, tau = 0.3 h
-truths = struct('n', {9, 5}, 'b', {10, 20}, 'c', {2, 4}, 'label', {'n = 9, b = 10', 'n = 5, b = 20'});
+truths = struct('n', {9, 6}, 'b', {10, 20}, 'c', {2, 4}, 'label', {'n = 9, b = 10', 'n = 6, b = 20'});   % both have a limit cycle at tau = 0.3 h (n = 5 decays)
 a = 1.8;  d = 1.8;  K0 = 2.7;  tau = 0.30;
 
 reg_col   = [6, 0];  dvar = 2;
 libfun_kn = @(m, p, dd, k0, n) [ones(size(m)), m, m.^2, p, p.^2, 1 ./ (1 + (max(dd, 0)/k0).^n)];
-labels = {'RI-SINDy', 'RI loop, LS Hill', 'Bounded SINDy', 'Hill removed', 'Ensemble-SINDy', ...
+labels = {'RI-SINDy', 'LS-Hill ablation', 'Bounded SINDy', 'Hill removed', 'Ensemble-SINDy', ...
           'Nullcline-SINDy', 'SR3, K0 n search', 'SR3, K0 n fixed', 'Traditional SINDy'};
 n_m = numel(labels);  nL = numel(noise_list);  nT = numel(truths);
-fields = {'exact', 'found', 'spur', 'cerr', 'herr', 'rel', 'rmseM', 'rmseP', 'lvlP', 'ampP', 'sust'};
+fields = {'exact', 'found', 'spur', 'cerr', 'herr', 'rel', 'rmseM', 'rmseP', 'lvlP', 'ampM', 'ampP', 'sust'};
 for k = 1:numel(fields), Q.(fields{k}) = nan(nT, nL, n_m, n_rep); end
 cover = nan(nT, nL, n_rep, 4);          % RI-SINDy: true value inside the 95% interval (M, Hill | M, P)
 
 %% --- PART 1: noise grid ---------------------------------------------------
+% Realizations run in parallel (parfor); each draws from its own substream of
+% one seeded generator, so the run is reproducible for any number of workers.
+lb = {[0, -inf, -inf, -inf, -inf], [0, 0, 0, -inf, -inf]};          % BOUNDS (as for real Hes1)
+ub = {[0, -f_prior*a, 0, 0, 0], [0, inf, inf, -f_prior*d, 0]};
 for it = 1:nT
     tr = truths(it);
     Xi_true = zeros(6, 2);  Xi_true([2 6], 1) = [-a; tr.b];  Xi_true([2 4], 2) = [tr.c; -d];
     for l = 1:nL
-        for r = 1:n_rep
-            if noise_list(l) == 0 && r > 1, break; end
-            [tg, X, dXdt, Xc] = make_twin(a, tr.b, tr.c, d, K0, tr.n, tau, T_obs, dt_sample, dt, noise_list(l));
-            lb = {[0, -inf, -inf, -inf, -inf], [0, 0, 0, -inf, -inf]};          % BOUNDS (as for real Hes1)
-            ub = {[0, -f_prior*a, 0, 0, 0], [0, inf, inf, -f_prior*d, 0]};
+        nr = n_rep;  if noise_list(l) == 0, nr = 1; end
+        res = nan(n_m, numel(fields), nr);  cov_r = nan(nr, 4);  nz = noise_list(l);
+        parfor r = 1:nr
+            rs = RandStream('Threefry', 'Seed', 42);  rs.Substream = 1000*(10*it + l) + r;  RandStream.setGlobalStream(rs);
+            [tg, X, dXdt, Xc] = make_twin(a, tr.b, tr.c, d, K0, tr.n, tau, T_obs, dt_sample, dt, nz);
             R = fit_all_methods(tg, X, dXdt, libfun_kn, dvar, tau, K0, tr.n, lb, ub, reg_col, ...
                                 lambda, ri_opts, K_check, sr3, true(1, n_m));
+            rr = nan(n_m, numel(fields));
             for m = 1:n_m
                 if ~R.ok(m), continue; end
                 Xi = R.Xi{m};  lib = @(u, v, w) libfun_kn(u, v, w, R.k0(m), R.n(m));
                 s = score_model(simulate(Xi, lib, tg, X, dvar, tau, dt, T_sim, R.off(m,:)), Xc, dt, osc_frac);
                 st = Xi_true ~= 0;  si = Xi ~= 0;
-                Q.exact(it,l,m,r) = isequal(si, st);
-                Q.found(it,l,m,r) = nnz(si & st);
-                Q.spur(it,l,m,r)  = nnz(si & ~st);
-                Q.cerr(it,l,m,r)  = 100*norm(Xi - Xi_true, 'fro') / norm(Xi_true, 'fro');
-                Q.herr(it,l,m,r)  = 100*(Xi(6,1) - tr.b) / tr.b;
-                Q.rel(it,l,m,r)   = s.rel_sys;  Q.rmseM(it,l,m,r) = s.rmse(1);  Q.rmseP(it,l,m,r) = s.rmse(2);
-                Q.lvlP(it,l,m,r)  = s.level(2);  Q.ampP(it,l,m,r) = s.amp(2);   Q.sust(it,l,m,r) = s.sustained;
+                rr(m,:) = [isequal(si, st), nnz(si & st), nnz(si & ~st), 100*norm(Xi - Xi_true, 'fro') / norm(Xi_true, 'fro'), ...
+                           100*(Xi(6,1) - tr.b) / tr.b, s.rel_sys, s.rmse(1), s.rmse(2), s.level(2), s.amp(1), s.amp(2), s.sustained];
             end
+            res(:,:,r) = rr;
             % RI-SINDy credible-interval coverage (unthresholded fit)
             Th = libfun_kn(X(:,1), X(:,2), get_delayed(tg, X(:,2), tau), K0, tr.n);
             [Xr, Vr, okr] = fit_risindy(Th, dXdt, lb, ub, reg_col, 'drift', ri_opts, 0);
+            cv = nan(1, 4);
             if okr
                 idx = [2 1; 6 1; 2 2; 4 2];
                 for q = 1:4
-                    e = Xr(idx(q,1), idx(q,2)) - Xi_true(idx(q,1), idx(q,2));
-                    cover(it,l,r,q) = abs(e) <= 1.96*sqrt(Vr(idx(q,1), idx(q,2)));
+                    cv(q) = abs(Xr(idx(q,1), idx(q,2)) - Xi_true(idx(q,1), idx(q,2))) <= 1.96*sqrt(Vr(idx(q,1), idx(q,2)));
                 end
             end
+            cov_r(r,:) = cv;
         end
+        for k = 1:numel(fields), Q.(fields{k})(it,l,:,1:nr) = reshape(res(:,k,:), 1, 1, n_m, nr); end
+        cover(it,l,1:nr,:) = reshape(cov_r, 1, 1, nr, 4);
         fprintf('%s, noise %.0f%% done\n', tr.label, 100*noise_list(l));
     end
 end
@@ -166,23 +172,34 @@ for q = 1:3
 end
 
 %% --- FIGURE ---------------------------------------------------------------
-show = [1 3 5 6 7 8 9];  mk = {'-o', '-^', '-.d', '--v', ':>', '-<', '--p'};
-pn = {'exact', 'exact structure, both equations (%)', 100, [0 100];
+show = [1 2 3 5 6 7 8 9];  mk = {'o', 'o', 's', '^', 'v', 'd', '<', 'x'};
+grey = [0 0 0 0.15 0.3 0.45 0.55 0.65];           % baselines in graded greys; RI-SINDy blue, LS-Hill ablation light blue dashed
+pn = {'exact', 'exact structure (%)', 100, [-3 103];
       'cerr',  'coefficient error (%)', 1, [0 100];
-      'rel',   'relative L2 error, system-wide', 1, [0 1.2];
-      'ampP',  'protein amplitude ratio (model / truth)', 1, [0 1.5]};
-for it = 1:nT
-    figure('Color', 'w', 'Position', [60 60 1300 380]);
-    for q = 1:4
-        subplot(1, 4, q);  hold on;
-        for j = 1:numel(show)
+      'spur',  'spurious terms', 1, [0 8];
+      'rel',   'relative L2 error', 1, [0 1.2];
+      'ampM',  'mRNA amplitude ratio', 1, [0 2];
+      'ampP',  'protein amplitude ratio', 1, [0 2]};
+for it = 1:nT                                   % one figure per truth; mean over realizations
+    fig = figure('Color', 'w', 'Position', [60 60 1200 820]);
+    tl = tiledlayout(fig, 2, 3, 'TileSpacing', 'compact', 'Padding', 'compact');
+    for q = 1:6
+        ax = nexttile(tl);  hold(ax, 'on');  box(ax, 'on');
+        h = gobjects(1, numel(show));
+        for j = numel(show):-1:1                 % reverse order: RI-SINDy drawn on top
             v = squeeze(mean(Q.(pn{q,1})(it,:,show(j),:), 4, 'omitnan')) * pn{q,3};
-            plot(100*noise_list, v, mk{j}, 'LineWidth', 1.1);
+            ls = '-';
+            if j == 1,     col = [0 0.35 0.75];   lw = 2.6;  ms = 9;  fc = col;
+            elseif j == 2, col = [0.45 0.7 1.0];  lw = 2.0;  ms = 7;  fc = 'w';  ls = '--';
+            else,          col = grey(j)*[1 1 1];  lw = 1.3;  ms = 7;  fc = 'w';  end
+            h(j) = plot(ax, 100*noise_list, v, ls, 'Marker', mk{j}, 'Color', col, 'LineWidth', lw, 'MarkerSize', ms, 'MarkerFaceColor', fc);
         end
-        xlabel('noise (% of SD)');  ylabel(pn{q,2});  ylim(pn{q,4});  box on;
-        if q == 1, legend(labels(show), 'FontSize', 6, 'Location', 'best'); end
+        ylabel(ax, pn{q,2});  ylim(ax, pn{q,4});  xticks(ax, 100*noise_list);  xlim(ax, [-0.5 10.5]);
+        if q > 3, xlabel(ax, 'noise (% of SD)'); end
     end
-    sgtitle(sprintf('Synthetic Hes1 (%s): mean over %d realizations', truths(it).label, n_rep));
+    lg = legend(h, labels(show), 'Orientation', 'horizontal', 'NumColumns', 4, 'Box', 'off');
+    lg.Layout.Tile = 'south';
+    set(findall(fig, '-property', 'FontSize'), 'FontSize', 18);
 end
 
 
@@ -190,14 +207,21 @@ end
 %  Synthetic data: simulate the truth, sample, add noise, interpolate
 %% =========================================================================
 function [tg, X, dXdt, Xc] = make_twin(a, b, c, d, K0, n, tau, T, dt_sample, dt, noise)
-    h = 0.0025;  N = round(T/h) + 1;  t = (0:N-1)'*h;  L = round(tau/h);   % fine Euler step, constant history
+    % Simulated from (M, P) = (0.7, 1.0) through a T_burn h burn-in that is discarded, so the
+    % window lies on the limit cycle. The window is the whole number of periods that fits in
+    % T h (zero net drift from start to end, the setting the drift balance assumes); it is
+    % sampled at about dt_sample h (exactly n_s equal steps across the window).
+    T_burn = 40;  h = 0.0025;  Tf = T_burn + T + 10;  N = round(Tf/h) + 1;  t = (0:N-1)'*h - T_burn;  L = round(tau/h);
     M = zeros(N,1);  P = zeros(N,1);  M(1) = 0.7;  P(1) = 1.0;
     for k = 2:N
         if k-1-L >= 1, Pd = P(k-1-L); else, Pd = P(1); end
         M(k) = M(k-1) + h*(-a*M(k-1) + b/(1 + (Pd/K0)^n));
         P(k) = P(k-1) + h*( c*M(k-1) - d*P(k-1));
     end
-    ts = (0:dt_sample:T)';  tg = (0:dt:T)';
+    w = t >= 0;  u = M(w) - mean(M(w));  tw = t(w);  up = tw(find(u(1:end-1) < 0 & u(2:end) >= 0));
+    per = mean(diff(up));                                       % limit-cycle period
+    T = round(floor(T/per)*per/dt)*dt;                          % whole periods, on the dt grid
+    ts = linspace(0, T, round(T/dt_sample) + 1)';  tg = (0:dt:T)';
     Ms = interp1(t, M, ts);  Ps = interp1(t, P, ts);
     X  = [interp1(ts, Ms + noise*std(Ms)*randn(size(Ms)), tg, 'spline'), ...
           interp1(ts, Ps + noise*std(Ps)*randn(size(Ps)), tg, 'spline')];
