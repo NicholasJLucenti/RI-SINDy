@@ -29,7 +29,7 @@
 clear; close all; clc;
 thisDir = fileparts(mfilename('fullpath'));
 addpath(genpath(fullfile(thisDir, '..', '..', 'src')));
-addpath(genpath(fullfile(thisDir, '..', 'comparisons', 'utils')));   % heatmap, Monte Carlo band
+addpath(genpath(fullfile(thisDir, '..', 'utils')));   % heatmap, Monte Carlo band
 dataDir = fullfile(thisDir, '..', '..', 'Hes1 Data');
 
 %% --- SETTINGS -------------------------------------------------------------
@@ -125,23 +125,28 @@ fprintf('  linearized mode: period %.2f h, amplitude x %.2f per cycle\n', mode_T
 
 %% --- FIGURE (1): library correlation (Fig 4a) -----------------------------
 plot_collinearity_heatmap(Th_tr(:,2:end), col_names(2:end), 'hes1');
+set(gcf, 'Position', [80 200 640 560]);  title(gca, '');           % manuscript format
+set(findall(gcf, '-property', 'FontSize'), 'FontSize', 18);
 
 %% --- FIGURE (2): trajectories with 90% Monte Carlo band -------------------
 draw_fn = @(Xi_s) win(simulate(Xi_s, libfun, t, X, dvar, tau, dt, t(end), [0 0]), numel(t));
 [lo, hi] = mc_uq_propagate(draw_fn, Xi, Xi_var .* (Xi ~= 0), 100);
-figure('Color', 'w');  hold on;
-fill([0, t(N), t(N), 0], [-2, -2, 10, 10], [0.75 0.75 0.75], 'FaceAlpha', 0.4, 'EdgeColor', 'none', 'HandleVisibility', 'off');
-fill([t; flipud(t)], [hi(:,1); flipud(lo(:,1))], [0.5 0.5 1], 'FaceAlpha', 0.18, 'EdgeColor', 'none');
-fill([t; flipud(t)], [hi(:,2); flipud(lo(:,2))], [1 0.5 0.5], 'FaceAlpha', 0.18, 'EdgeColor', 'none');
-plot(t, Xs(1:numel(t),1), 'b--', t, Xs(1:numel(t),2), 'r--', 'LineWidth', 1.2);
-plot(t, M, 'b-', t, P, 'r-', 'LineWidth', 1.2);
-plot(obs{1,1}, obs{1,2}, 'o', 'Color', 0.7*[0.5 0.5 1], 'MarkerSize', 5);
-plot(obs{2,1}, obs{2,2}, 'x', 'Color', 0.7*[1 0.5 0.5], 'MarkerSize', 5);
-xlim([0 15]);  ylim([-1 10]);  box on;
-xlabel('Time (h)');  ylabel('protein/mRNA concentration');
-legend({'mRNA 90% UQ', 'Protein 90% UQ', 'RI-SINDy mRNA', 'RI-SINDy Protein', 'Interpolated mRNA', ...
-        'Interpolated Protein', 'Observed mRNA', 'Observed Protein'}, 'FontSize', 8, 'Location', 'northeast');
-title('RI-SINDy Identified Trajectories: Hes1 (shaded: training window)');
+cM = [0.1 0.6 0.2];  cP = [0.8 0.2 0.6];                % same colours as the p53 / NF-kB figures
+fig = figure('Color', 'w', 'Position', [80 200 1200 600]);
+ax = nexttile(tiledlayout(fig, 1, 1, 'Padding', 'compact'));  hold(ax, 'on');  box(ax, 'on');
+fill(ax, [0, t(N), t(N), 0], [-2, -2, 10, 10], [0.85 0.85 0.85], 'FaceAlpha', 0.5, 'EdgeColor', 'none', 'HandleVisibility', 'off');
+hb = [fill(ax, [t; flipud(t)], [hi(:,1); flipud(lo(:,1))], cM, 'FaceAlpha', 0.2, 'EdgeColor', 'none'), ...
+      fill(ax, [t; flipud(t)], [hi(:,2); flipud(lo(:,2))], cP, 'FaceAlpha', 0.2, 'EdgeColor', 'none')];
+hd = plot(ax, t, M, '-', t, P, '-', 'LineWidth', 1.8);  hd(1).Color = cM;  hd(2).Color = cP;
+hm = plot(ax, t, Xs(1:numel(t),1), '--', t, Xs(1:numel(t),2), '--', 'LineWidth', 1.8);  hm(1).Color = cM;  hm(2).Color = cP;
+ho = [plot(ax, obs{1,1}, obs{1,2}, 'o', 'Color', cM, 'MarkerSize', 7, 'LineWidth', 1.2), ...
+      plot(ax, obs{2,1}, obs{2,2}, 'x', 'Color', cP, 'MarkerSize', 8, 'LineWidth', 1.2)];
+xlim(ax, [0 15]);  ylim(ax, [-1 10]);  xticks(ax, 0:3:15);
+xlabel(ax, 'time (h)');  ylabel(ax, 'concentration');
+lg = legend([hd; hm; ho'; hb'], {'mRNA data', 'protein data', 'mRNA model', 'protein model', 'mRNA measured', ...
+            'protein measured', 'mRNA 90% band', 'protein 90% band'}, 'Orientation', 'horizontal', 'NumColumns', 4, 'Box', 'off');
+lg.Layout.Tile = 'south';
+set(findall(fig, '-property', 'FontSize'), 'FontSize', 18);
 
 %% --- FIGURE (3): convergence of xi_R --------------------------------------
 iters = [1:10, 12:3:30, 35:5:K_check];  tr = zeros(size(iters));  nact = tr;
@@ -150,15 +155,17 @@ for k = 1:numel(iters)
     Xk = fit_risindy(Th_tr, dX_tr, lb, ub, reg_col, 'drift', o, 0);
     tr(k) = Xk(6,1);  nact(k) = nnz(abs(Xk) >= lambda);
 end
-figure('Color', 'w', 'Position', [100 100 760 330]);
-subplot(1, 2, 1);
-semilogy(iters, abs(tr - tr(end)) / abs(tr(end)) + 1e-8, 'b-', 'LineWidth', 1.2);  hold on;
-xline(ri_opts.n_iter, 'k--');  yline(0.01, 'k:');  box on;
-xlabel('iteration K');  ylabel('|\xi_R(K) - \xi_R(100)| / |\xi_R(100)|');
-subplot(1, 2, 2);
-plot(iters, nact, 'k-', 'LineWidth', 1.2);  xline(ri_opts.n_iter, 'k--');  box on;
-xlabel('iteration K');  ylabel('active terms (|\xi| \geq \lambda)');
-sgtitle('Hes1: convergence of RI-SINDy');
+fig = figure('Color', 'w', 'Position', [80 200 1200 500]);
+tl = tiledlayout(fig, 1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
+ax = nexttile(tl);
+semilogy(ax, iters, abs(tr - tr(end)) / abs(tr(end)) + 1e-8, 'b-', 'LineWidth', 1.8);  hold(ax, 'on');
+xline(ax, ri_opts.n_iter, 'k--', 'LineWidth', 1.5);  yline(ax, 0.01, 'k:', 'LineWidth', 1.5);  box(ax, 'on');
+xlabel(ax, 'iteration K');  ylabel(ax, 'relative change in \xi_R');
+ax = nexttile(tl);
+plot(ax, iters, nact, 'k-', 'LineWidth', 1.8);  xline(ax, ri_opts.n_iter, 'k--', 'LineWidth', 1.5);  box(ax, 'on');
+ylim(ax, [0, max(nact) + 1]);  yticks(ax, 0:max(nact) + 1);
+xlabel(ax, 'iteration K');  ylabel(ax, 'active terms');
+set(findall(fig, '-property', 'FontSize'), 'FontSize', 18);
 
 function Y = win(X, n)
     Y = X(1:n, :);
