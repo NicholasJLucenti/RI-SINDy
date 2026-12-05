@@ -20,19 +20,22 @@
 %  sign of the unclipped xi_R, library condition numbers, and the
 %  behaviour of each identified model run on its own (mean level,
 %  amplitude, sustained oscillation, period, Mdm2 lag, damping per cycle).
-%  Figures: (1)-(2) identified model vs data, one per method;
+%  Figures: (1)-(2) identified model vs data, one per method (RI-SINDy
+%           with a 90% Monte Carlo band from its coefficient posterior);
 %           (3) free-running p53 over 120 h; (4) convergence traces.
 %
 %  The same algorithm block (local functions at the bottom) is used by
 %  every Hes1 and p53 script.
 %
 %  Requires: Optimization Toolbox (lsqlin, lsqnonlin), Signal Processing
-%  Toolbox (sgolayfilt, xcorr). No random numbers are used.
+%  Toolbox (sgolayfilt, xcorr). Random numbers only in the Monte Carlo band
+%  (seeded per cell).
 % =========================================================================
 
 clear; close all; clc;
 thisDir = fileparts(mfilename('fullpath'));
 addpath(genpath(fullfile(thisDir, '..', '..', 'src')));
+addpath(fullfile(thisDir, '..', 'utils'));     % Monte Carlo band
 dataDir = fullfile(thisDir, '..', '..', 'p53 Data');
 
 %% --- SETTINGS -------------------------------------------------------------
@@ -200,48 +203,79 @@ fprintf('%-38s %16s %16s\n', 'Pointwise RMSE Mdm2', ms(summ(1,'rmse',2)), ms(sum
 fprintf('Data: period %s h, Mdm2 lag %s h\n', ms(cellfun(@(s) s.period, Sd)), ms(cellfun(@(s) s.lag, Sd)));
 
 %% --- FIGURES (1)-(2): data and the identified model, one figure per method -
-for m = 1:2
-    figure('Color', 'w', 'Position', [60 + 40*m, 60 + 40*m, 1200, 560]);
+% RI-SINDy: 90% band from 100 draws of its coefficient posterior (diagonal, as Hes1 Fig 4c)
+n_mc = 100;  T_show = 48;  nS = round(T_show/dt) + 1;  band = cell(n_cells, 1);
+for c = 1:n_cells
+    if ~ok(c,1), continue; end
+    draw_fn = @(Xs) first_rows(simulate(Xs, libfun, data{c}.t, data{c}.X, dvar, tau, dt, T_show, [0 0]), nS);
+    [lo, hi] = mc_uq_propagate(draw_fn, Xi_all(:,:,c,1), sd_ri(:,:,c).^2, n_mc, 42 + c);
+    band{c} = struct('lo', lo, 'hi', hi);
+end
+for m = 1:2                                      % one figure per method
+    fig = figure('Color', 'w', 'Position', [60 + 40*m, 60 + 40*m, 1200, 820]);
+    tl = tiledlayout(fig, 2, 3, 'TileSpacing', 'compact', 'Padding', 'compact');
     for c = 1:n_cells
-        subplot(2, 3, c);  hold on;
-        plot(data{c}.t, data{c}.X(:,1), '-', 'Color', [0.1 0.6 0.2], 'LineWidth', 1.2);
-        plot(data{c}.t, data{c}.X(:,2), '-', 'Color', [0.8 0.2 0.6], 'LineWidth', 1.2);
+        ax = nexttile(tl);  hold(ax, 'on');  box(ax, 'on');
+        if m == 1 && ok(c,1)
+            tb = (0:nS-1)'*dt;
+            hb = [fill(ax, [tb; flipud(tb)], [band{c}.hi(:,1); flipud(band{c}.lo(:,1))], [0.1 0.6 0.2], 'FaceAlpha', 0.2, 'EdgeColor', 'none'), ...
+                  fill(ax, [tb; flipud(tb)], [band{c}.hi(:,2); flipud(band{c}.lo(:,2))], [0.8 0.2 0.6], 'FaceAlpha', 0.2, 'EdgeColor', 'none')];
+        end
+        h = plot(ax, data{c}.t, data{c}.X(:,1), '-', data{c}.t, data{c}.X(:,2), '-', 'LineWidth', 1.8);
+        h(1).Color = [0.1 0.6 0.2];  h(2).Color = [0.8 0.2 0.6];
         if ok(c,m)
             ts = (0:size(sim{c,m},1)-1)'*dt;
-            plot(ts, sim{c,m}(:,1), '--', 'Color', [0.1 0.6 0.2], 'LineWidth', 1.2);
-            plot(ts, sim{c,m}(:,2), '--', 'Color', [0.8 0.2 0.6], 'LineWidth', 1.2);
+            g = plot(ax, ts, sim{c,m}(:,1), '--', ts, sim{c,m}(:,2), '--', 'LineWidth', 1.8);
+            g(1).Color = [0.1 0.6 0.2];  g(2).Color = [0.8 0.2 0.6];  hl = [h; g];
+        else
+            text(ax, 24, 0.6, 'not converged', 'HorizontalAlignment', 'center', 'FontAngle', 'italic');
         end
-        xlim([0 48]);  ylim([0 1.2]);  box on;
-        xlabel('Time (h)');  ylabel('normalized level');  title(sprintf('cell %d', c));
-        if c == 1, legend({'p53 data', 'Mdm2 data', 'p53 model', 'Mdm2 model'}, 'FontSize', 7); end
+        xlim(ax, [0 48]);  ylim(ax, [0 1.2]);  xticks(ax, 0:12:48);  title(ax, sprintf('cell %d', c), 'FontWeight', 'normal');
+        if mod(c, 3) ~= 1, ax.YTickLabel = []; else, ylabel(ax, 'normalized level'); end
+        if c <= 3, ax.XTickLabel = []; else, xlabel(ax, 'time (h)'); end
     end
-    sgtitle(sprintf('%s: identified model vs single-cell data', labels{m}));
+    if m == 1
+        lg = legend([hl; hb'], {'p53 data', 'Mdm2 data', 'p53 model', 'Mdm2 model', 'p53 90% band', 'Mdm2 90% band'}, ...
+                    'Orientation', 'horizontal', 'NumColumns', 3, 'Box', 'off');
+    else
+        lg = legend(hl, {'p53 data', 'Mdm2 data', 'p53 model', 'Mdm2 model'}, 'Orientation', 'horizontal', 'Box', 'off');
+    end
+    lg.Layout.Tile = 'south';
+    set(findall(fig, '-property', 'FontSize'), 'FontSize', 18);
 end
 
 %% --- FIGURE (3): free-running p53, both methods ---------------------------
-figure('Color', 'w', 'Position', [80 80 1200 560]);
-colors = {[0 0.2 0.8], [0.85 0.25 0]};
+fig = figure('Color', 'w', 'Position', [80 80 1200 820]);
+tl = tiledlayout(fig, 2, 3, 'TileSpacing', 'compact', 'Padding', 'compact');
+colors = {[0 0.2 0.8], [0.85 0.25 0]};  hl = gobjects(1, 2);
 for c = 1:n_cells
-    subplot(2, 3, c);  hold on;
+    ax = nexttile(tl);  hold(ax, 'on');  box(ax, 'on');
     for m = 1:2
-        if ok(c,m), plot((0:size(sim{c,m},1)-1)'*dt, sim{c,m}(:,1), '-', 'Color', colors{m}, 'LineWidth', 1.1); end
+        if ok(c,m), hl(m) = plot(ax, (0:size(sim{c,m},1)-1)'*dt, sim{c,m}(:,1), '-', 'Color', colors{m}, 'LineWidth', 1.5); end
     end
-    xlim([0 T_sim]);  ylim([0 1]);  box on;
-    xlabel('Time (h)');  ylabel('p53 (model)');  title(sprintf('cell %d', c));
-    if c == 1, legend(labels, 'FontSize', 7); end
+    xlim(ax, [0 T_sim]);  ylim(ax, [0 1]);  xticks(ax, 0:40:T_sim);  title(ax, sprintf('cell %d', c), 'FontWeight', 'normal');
+    if mod(c, 3) ~= 1, ax.YTickLabel = []; else, ylabel(ax, 'p53 (model)'); end
+    if c <= 3, ax.XTickLabel = []; else, xlabel(ax, 'time (h)'); end
 end
-sgtitle('Free-running identified models: p53');
+lg = legend(hl, labels, 'Orientation', 'horizontal', 'Box', 'off');  lg.Layout.Tile = 'south';
+set(findall(fig, '-property', 'FontSize'), 'FontSize', 18);
 
 %% --- FIGURE (4): convergence of xi_R --------------------------------------
-figure('Color', 'w', 'Position', [100 100 560 380]);
+fig = figure('Color', 'w', 'Position', [100 100 1200 500]);
+ax = nexttile(tiledlayout(fig, 1, 1, 'Padding', 'compact'));  hold(ax, 'on');
 for c = 1:n_cells
-    semilogy(iters, abs(traces{c} - traces{c}(end)) / max(abs(traces{c}(end)), 1e-12) + 1e-8, '-', 'LineWidth', 1.1);  hold on;
+    plot(ax, iters, abs(traces{c} - traces{c}(end)) / max(abs(traces{c}(end)), 1e-12) + 1e-8, '-', 'LineWidth', 1.8);
 end
-xline(ri_opts.n_iter, 'k--');  yline(0.01, 'k:');
-xlabel('iteration K');  ylabel('|\xi_R(K) - \xi_R(100)| / |\xi_R(100)|');
-legend([arrayfun(@(c) sprintf('cell %d', c), 1:n_cells, 'UniformOutput', false), {'K_{max}', '1%'}], 'FontSize', 7);
-title('p53-Mdm2: convergence of the regulatory coefficient');  box on;
+set(ax, 'YScale', 'log');  xline(ax, ri_opts.n_iter, 'k--', 'LineWidth', 1.5);  yline(ax, 0.01, 'k:', 'LineWidth', 1.5);
+xlabel(ax, 'iteration K');  ylabel(ax, 'relative change in \xi_R');  box(ax, 'on');
+legend(ax, [arrayfun(@(c) sprintf('cell %d', c), 1:n_cells, 'UniformOutput', false), {'K_{max}', '1%'}], ...
+       'Location', 'eastoutside', 'Box', 'off');
+set(findall(fig, '-property', 'FontSize'), 'FontSize', 18);
 
+
+function Y = first_rows(X, n)
+    Y = X(1:n, :);
+end
 
 %% =========================================================================
 %  ALGORITHM BLOCK (identical in every Hes1 and p53 script)

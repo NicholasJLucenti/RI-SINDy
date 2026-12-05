@@ -1,150 +1,103 @@
 %% =========================================================================
-%  p53-Mdm2 supplementary test -- RI-SINDy against SINDy variants and ablations
-%
-%  Methods, fitted to each of the six cells separately (fit_all_methods):
-%    1 RI-SINDy          Hill coefficient from the drift balance
-%    2 RI loop, LS Hill  ablation: same loop, Hill kept out of the sparse
-%                        regression, but its coefficient set by least
-%                        squares on the residual instead of the drift balance
-%    3 Bounded SINDy     sequentially thresholded lsqlin, Hill regressed
-%                        with the polynomial terms (never thresholded)
-%    4 Hill removed      ablation: bounded SINDy with no Hill column
-%    5 Ensemble-SINDy    bounded SINDy on 100 bootstrap resamples; a term is
-%                        kept if it survives in at least half (Fasel 2022)
-%    6 Nullcline-SINDy   bounded SINDy after a phase-space offset chosen on
-%                        held-out rows (Prokop et al. 2024, adapted)
-%    7 SR3, K0 n search  relax-and-split with a parametric Hill column that
-%                        searches (K0, n) from an uninformed start (Champion 2020)
-%    8 SR3, K0 n fixed   the same, with (K0, n) fixed to RI-SINDy's values
-%    9 Traditional SINDy plain STLSQ, no bounds, Hill an ordinary candidate
-%
-%  Fairness: methods 1-8 use the same library and the same lsqlin bounds
-%  (BOUNDS block, identical to p53_risindy.m); the Hill term is exempt from
-%  thresholding in the Mdm2 equation for 1-8. Every method uses lambda.
-%
-%  Scored per method: converged fits; cells whose Mdm2 equation is exactly
-%  {y, Hill}; share of Mdm2 production carried by the Hill term; cells
-%  whose free-running model sustains an oscillation; amplitude multiplier
-%  per cycle; amplitude ratio and mean-level error; RMSE; seconds per cell.
-%
-%  Requires: Optimization Toolbox (lsqlin, lsqnonlin), Signal Processing
-%  Toolbox (sgolayfilt, xcorr). Runtime: about 2 minutes.
+%  p53 supplementary test: is the oscillation result stable across observation windows?
+%  For each of the six cells (paper preprocessing and settings of
+%  p53_figures.m: tau 1 h, K0 0.4, n 4, half-lives 30 min), refit RI-SINDy,
+%  the LS-Hill ablation and bounded SINDy on every whole-period sub-window:
+%  length L = 2, 3, 4 data periods, start moved in steps of 1/4 period.
+%  Derivatives come from the full series; the window is then cut, shifted to
+%  t = 0 and fitted exactly as the full series is in the paper.
+%  Per window: converged, Mdm2 equation exactly {y, H}, Hill share, and
+%  sustained oscillation of the free run (120 h from the window start).
+%  Deterministic (no noise).
 % =========================================================================
-
-clear; close all; clc;
-thisDir = fileparts(mfilename('fullpath'));
-addpath(genpath(fullfile(thisDir, '..', '..', '..', 'src')));
-dataDir = fullfile(thisDir, '..', '..', '..', 'p53 Data');
-
-%% --- SETTINGS (same as p53_risindy.m) -------------------------------------
-rng(42);                % Ensemble-SINDy bootstraps and SR3 restarts
+clear; clc;
+root = fullfile(fileparts(mfilename('fullpath')), '..', '..', '..');
+addpath(genpath(fullfile(root, 'src')));
+dataDir = fullfile(root, 'p53 Data');
 n_cells = 6;  dt = 0.05;  sg_window = 7;
-tau = 1.0;  hill_k0 = 0.4;  hill_n = 4;
-t_half_mdm2 = 0.5;  t_half_p53 = 0.5;  lambda = 0.05;
-T_sim = 120;  osc_frac = 0.2;
-ri_opts = struct('eta_pin', 0.4, 'eta_weight', 0.4, 'eta_drain', 0, ...
-                 'n_iter', 60, 'w_threshold', 1e2, 'prior', 'SpikeSlab');
-K_check = 100;
-sr3 = struct('start', [0.5 2], 'p_lb', [0.05 1], 'p_ub', [1 10]);   % SR3 search for (K0, n)
-
-col_names = {'1','x','x^2','y','y^2','x*y','Hill'};
-reg_col   = [0, 7];
+tau = 1.0;  hill_k0 = 0.4;  hill_n = 4;  t_half_mdm2 = 0.5;  t_half_p53 = 0.5;  lambda = 0.05;
+T_sim = 120;  osc_frac = 0.2;  K_check = 100;
+ri_opts = struct('eta_pin', 0.4, 'eta_weight', 0.4, 'eta_drain', 0, 'n_iter', 60, 'w_threshold', 1e2, 'prior', 'SpikeSlab');
+sr3 = struct('start', [0.5 2], 'p_lb', [0.05 1], 'p_ub', [1 10]);
+reg_col = [0, 7];  dvar = 1;
 libfun_kn = @(x, y, d, k0, n) [ones(size(x)), x, x.^2, y, y.^2, x.*y, max(d,0).^n ./ (k0^n + max(d,0).^n)];
-dvar      = 1;
-target    = logical([0 0 0 1 0 0 1]);    % Mdm2 equation {y, Hill}
+libfun = @(x, y, d) libfun_kn(x, y, d, hill_k0, hill_n);
+bnd = @(y) deal({[0, -inf, -inf, -inf, -inf, -inf], [0, 0, 0, -inf, -inf, -inf]}, ...
+                {[inf, 0, 0, 0, 0, -log(2)/(t_half_p53*mean(y))], [0, inf, inf, -log(2)/t_half_mdm2, 0, 0]});
+L_list = [2 3 4];  step = 0.25;  use = logical([1 1 1 0 0 0 0 0 0]);  mid = [1 2 3];
+mname = {'RI-SINDy', 'LS-Hill', 'Bounded'};
 
-labels = {'RI-SINDy', 'RI loop, LS Hill', 'Bounded SINDy', 'Hill removed', 'Ensemble-SINDy', ...
-          'Nullcline-SINDy', 'SR3, K0 n search', 'SR3, K0 n fixed', 'Traditional SINDy'};
-n_m = numel(labels);
-ok = false(n_cells, n_m);  exact = false(n_cells, n_m);  share = nan(n_cells, n_m);
-sust = false(n_cells, n_m);  gain = nan(n_cells, n_m);  secs = zeros(n_cells, n_m);
-ampx = nan(n_cells, n_m);  ampy = ampx;  lvlx = ampx;  lvly = ampx;  rmx = ampx;  rmy = ampx;
-Xi_store = zeros(7, 2, n_cells, n_m);  k0_store = nan(n_cells, n_m);  n_store = k0_store;
-
+%% --- windows -----------------------------------------------------------------
+W = [];   % rows: cell, L, start (h), length (h)
+D = cell(1, n_cells);  per = zeros(1, n_cells);
 for c = 1:n_cells
-    A = readmatrix(fullfile(dataDir, sprintf('p53_cell%d.csv', c)));
-    t = (0:dt:A(end,1))';
-    x = max(interp1(A(:,1), sgolayfilt(A(:,2), 3, sg_window), t, 'spline'), 0);
-    y = max(interp1(A(:,1), sgolayfilt(A(:,3), 3, sg_window), t, 'spline'), 0);
-    X = [x, y];
-    dXdt = [smooth_derivative(x, dt, 3, 11), smooth_derivative(y, dt, 3, 11)];
-
-    % BOUNDS on physical coefficients, columns [1, x, x^2, y, y^2, x*y] (see p53_risindy.m)
-    lb = {[0, -inf, -inf, -inf, -inf, -inf], [0, 0, 0, -inf, -inf, -inf]};
-    ub = {[inf, 0, 0, 0, 0, -log(2)/(t_half_p53*mean(y))], [0, inf, inf, -log(2)/t_half_mdm2, 0, 0]};
-
-    R = fit_all_methods(t, X, dXdt, libfun_kn, dvar, tau, hill_k0, hill_n, lb, ub, reg_col, ...
-                        lambda, ri_opts, K_check, sr3, true(1, n_m));
-    for m = 1:n_m
-        ok(c,m) = R.ok(m);  secs(c,m) = R.secs(m);
-        Xi = R.Xi{m};  Xi_store(:,:,c,m) = Xi;  k0_store(c,m) = R.k0(m);  n_store(c,m) = R.n(m);
-        if ~ok(c,m), continue; end
-        lib = @(a, b, d) libfun_kn(a, b, d, R.k0(m), R.n(m));
-        Th  = lib(x + R.off(m,1), y + R.off(m,2), get_delayed(t, x, tau) + R.off(m,dvar));
-        exact(c,m) = isequal(Xi(:,2)' ~= 0, target);
-        share(c,m) = hill_share(Th, Xi(:,2), 7);
-        Xs = simulate(Xi, lib, t, X, dvar, tau, dt, T_sim, R.off(m,:));
-        s  = score_model(Xs, X, dt, osc_frac);
-        sust(c,m) = s.sustained;  ampx(c,m) = s.amp(1);  ampy(c,m) = s.amp(2);
-        lvlx(c,m) = s.level(1);  lvly(c,m) = s.level(2);  rmx(c,m) = s.rmse(1);  rmy(c,m) = s.rmse(2);
-        if all(R.off(m,:) == 0), [~, gain(c,m)] = linear_mode(Xi, lib, dvar, tau, mean(X)); end
-    end
-    fprintf('cell %d done\n', c);
-end
-
-%% --- RESULTS --------------------------------------------------------------
-fprintf('\nIdentified Mdm2 equation, d(Mdm2)/dt, per cell\n');
-for m = 1:n_m
-    fprintf('\n%s\n', labels{m});
-    for c = 1:n_cells
-        if ~ok(c,m), fprintf('  cell %d: did not converge\n', c); continue; end
-        terms = '';
-        for k = 1:7
-            if Xi_store(k,2,c,m) ~= 0, terms = sprintf('%s %+.2f*%s', terms, Xi_store(k,2,c,m), col_names{k}); end
+    A = readmatrix(fullfile(dataDir, sprintf('p53_cell%d.csv', c)));  t = (0:dt:A(end,1))';
+    X = max([interp1(A(:,1), sgolayfilt(A(:,2), 3, sg_window), t, 'spline'), ...
+             interp1(A(:,1), sgolayfilt(A(:,3), 3, sg_window), t, 'spline')], 0);
+    D{c} = struct('t', t, 'X', X, 'dX', [smooth_derivative(X(:,1), dt, 3, 11), smooth_derivative(X(:,2), dt, 3, 11)]);
+    s = score_model(X, X, dt, osc_frac);  per(c) = s.period;
+    for L = L_list
+        Tw = round(L*per(c)/dt)*dt;
+        for t0 = 0:step*per(c):(t(end) - Tw + 1e-9)
+            W(end+1,:) = [c, L, round(t0/dt)*dt, Tw]; %#ok<SAGROW>
         end
-        extra = '';
-        if m == 7, extra = sprintf('   [found K0 = %.2f, n = %.1f]', k0_store(c,m), n_store(c,m)); end
-        fprintf('  cell %d:%s%s\n', c, terms, extra);
     end
 end
+fprintf('data periods (h): %s\n', sprintf('%.2f ', per));
+fprintf('%d windows\n', size(W,1));
 
-ms  = @(v) sprintf('%.2f+/-%.2f', mean(v, 'omitnan'), std(v, 'omitnan'));
-cnt = @(M) arrayfun(@(m) sprintf('%d/%d', sum(M(:,m)), n_cells), 1:n_m, 'UniformOutput', false);
-avg = @(M) arrayfun(@(m) ms(M(ok(:,m),m)), 1:n_m, 'UniformOutput', false);
-fprintf('\n%-32s', '');  fprintf('%-18s', labels{:});  fprintf('\n');
-row = @(name, v) fprintf(['%-32s' repmat('%-18s', 1, n_m) '\n'], name, v{:});
-row('Fits converged',                    cnt(ok));
-row('Mdm2 eq is exactly {y, Hill}',      cnt(exact));
-row('Hill share of Mdm2 production',     avg(share));
-row('Cells with sustained oscillation',  cnt(sust));
-row('Amplitude multiplier per cycle',    avg(gain));
-row('Amplitude ratio p53',               avg(ampx));
-row('Amplitude ratio Mdm2',              avg(ampy));
-row('|Mean level error| p53',            avg(abs(lvlx)));
-row('|Mean level error| Mdm2',           avg(abs(lvly)));
-row('Pointwise RMSE p53',                avg(rmx));
-row('Pointwise RMSE Mdm2',               avg(rmy));
-row('Seconds per cell',                  arrayfun(@(m) sprintf('%.2f', mean(secs(:,m))), 1:n_m, 'UniformOutput', false));
-fprintf('(amplitude multiplier: linearized model at its fixed point; not computed for Nullcline-SINDy, whose model lives on offset coordinates)\n');
-
-%% --- FIGURE ---------------------------------------------------------------
-figure('Color', 'w', 'Position', [60 60 1300 420]);
-panels = {sum(exact, 1),                              'Cells with Mdm2 eq = \{y, Hill\}', [0 n_cells];
-          sum(sust, 1),                               'Cells with sustained oscillation', [0 n_cells];
-          arrayfun(@(m) mean(ampx(ok(:,m),m), 'omitnan'), 1:n_m), 'Amplitude ratio p53 (model / data)', [0 1];
-          arrayfun(@(m) mean(share(ok(:,m),m), 'omitnan'), 1:n_m), 'Hill share of Mdm2 production', [0 1]};
-for q = 1:4
-    subplot(1, 4, q);
-    bar(panels{q,1}, 'FaceColor', [0.3 0.45 0.7]);
-    set(gca, 'XTick', 1:n_m, 'XTickLabel', labels, 'XTickLabelRotation', 45, 'FontSize', 7);
-    ylim(panels{q,3});  title(panels{q,2}, 'FontWeight', 'normal', 'FontSize', 8);  box on;
+%% --- fits ----------------------------------------------------------------------
+nW = size(W,1);  out = nan(nW, 4*3);   % per method: ok, exact {y,H}, Hill share, sustained
+parfor w = 1:nW
+    c = W(w,1);  t = D{c}.t;  i0 = round(W(w,3)/dt) + 1;  i1 = i0 + round(W(w,4)/dt);
+    if i1 > numel(t), continue; end
+    X = D{c}.X(i0:i1,:);  dX = D{c}.dX(i0:i1,:);  ts = (0:size(X,1)-1)'*dt;
+    [lb, ub] = bnd(X(:,2));
+    R = fit_all_methods(ts, X, dX, libfun_kn, dvar, tau, hill_k0, hill_n, lb, ub, reg_col, lambda, ri_opts, K_check, sr3, use);
+    Th = libfun(X(:,1), X(:,2), get_delayed(ts, X(:,1), tau));
+    e = nan(1, 12);
+    for q = 1:3
+        m = mid(q);  e(4*q-3) = R.ok(m);
+        if ~R.ok(m), continue; end
+        Xi = R.Xi{m};
+        e(4*q-2) = isequal(Xi(:,2) ~= 0, logical([0 0 0 1 0 0 1])');
+        e(4*q-1) = hill_share(Th, Xi(:,2), 7);
+        Xs = simulate(Xi, libfun, ts, X, dvar, tau, dt, T_sim, [0 0]);
+        s = score_model(Xs, X, dt, osc_frac);  e(4*q) = s.sustained;
+    end
+    out(w,:) = e;
 end
-sgtitle('p53-Mdm2: methods and ablations across six cells');
 
+%% --- summary -----------------------------------------------------------------
+fprintf('\nper cell and window length: %% of windows (non-converged count as failure)\n');
+fprintf('%-4s %2s %4s | %-34s | %-34s | %-34s\n', 'cell', 'L', 'nwin', 'RI: conv {y,H} share sust', 'LS-Hill', 'Bounded');
+for c = 1:n_cells
+    for L = [L_list 0]
+        if L == 0, k = W(:,1) == c; else, k = W(:,1) == c & W(:,2) == L; end
+        v = out(k,:);  s = cell(1,3);
+        for q = 1:3
+            okq = v(:,4*q-3) == 1;  ex = v(:,4*q-2);  ex(~okq) = 0;  su = v(:,4*q);  su(~okq) = 0;
+            s{q} = sprintf('%4.0f%% %4.0f%% %5.2f %4.0f%%', 100*mean(okq), 100*mean(ex), mean(v(okq,4*q-1)), 100*mean(su));
+        end
+        lab = num2str(L);  if L == 0, lab = 'all'; end
+        fprintf('%-4d %3s %4d | %-34s | %-34s | %-34s\n', c, lab, nnz(k), s{:});
+    end
+end
+fprintf('\ncells with sustained oscillation in at least half of their windows (all lengths):\n');
+for q = 1:3
+    nc = 0;
+    for c = 1:n_cells
+        v = out(W(:,1) == c, :);  su = v(:,4*q);  su(v(:,4*q-3) ~= 1) = 0;  nc = nc + (mean(su) >= 0.5);
+    end
+    fprintf('  %-9s %d of %d\n', mname{q}, nc, n_cells);
+end
+fprintf('\npooled over all %d windows (non-converged = failure) / over converged fits only:\n', nW);
+for q = 1:3
+    okq = out(:,4*q-3) == 1;  su = out(:,4*q);  su(~okq) = 0;  ex = out(:,4*q-2);  ex(~okq) = 0;
+    fprintf('  %-9s converged %3.0f%%   sustained %3.0f%% / %3.0f%%   {y,H} %3.0f%% / %3.0f%%\n', mname{q}, 100*mean(okq), ...
+            100*mean(su), 100*mean(su(okq)), 100*mean(ex), 100*mean(ex(okq)));
+end
 
-%% =========================================================================
-%  ALGORITHM BLOCK (identical in every Hes1 and p53 script)
-%% =========================================================================
 function R = fit_all_methods(t, X, dXdt, libfun_kn, dvar, tau, k0, n, lb, ub, reg_col, lambda, ri_opts, K_check, sr3, use)
     % Fits the nine methods listed in the comparison scripts. lb{v}, ub{v}:
     % physical bounds on every column except the Hill column, which is the

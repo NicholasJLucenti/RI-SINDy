@@ -1,118 +1,150 @@
 %% =========================================================================
-%  p53-Mdm2 supplementary test -- repeated noise realizations, every method
+%  p53-Mdm2 data -- nine methods: trajectories and repeated noise realizations
 %
-%  Adds measurement noise to each digitized trace (noise_level x SD of the
-%  trace, per variable, at the 0.25 h sample times), repeats the fits of
-%  p53_method_comparison.m (same nine methods, library and lsqlin bounds)
-%  n_rep times per cell and noise level, and reports mean +/- SD over all
-%  cells and realizations of
-%    - % of fits whose Mdm2 equation is exactly {y, Hill}
-%    - % of fits whose free-running model sustains an oscillation
-%    - share of Mdm2 production carried by the Hill term
-%    - p53 amplitude ratio (model SD / data SD)
-%    - RMSE per variable and system-wide relative L2 error (both variables
-%      stacked), against the noise-free digitized trace
-%  A RI-SINDy fit that does not converge counts as a failure in the rates
-%  and is left out of the averages.
+%  Same data, library, bounds and settings as p53_method_comparison.m and
+%  p53_noise_realizations.m, and the same random streams, so the numbers
+%  reproduce those scripts.
+%  (A) Central fit of all nine methods on each of the six cells; each model
+%      run on its own from the first data point; RI-SINDy's 90% Monte Carlo
+%      band (100 draws of its diagonal posterior, as p53_risindy.m).
+%      Main-text cell: the converged cell whose RI-SINDy system-wide
+%      relative L2 error is the median over converged cells (rule fixed in
+%      advance, not chosen by eye); the other cells go to the supplement.
+%  (B) Repeated noise realizations: noise of 2, 5 and 10% of each trace's
+%      SD added at the 0.25 h samples, 20 realizations per cell and level.
+%  Structure targets: Mdm2 equation {y, Hill} (decay and delayed
+%  activation by p53); p53 equation {1, x*y} (basal production and
+%  Mdm2-mediated degradation).
 %
-%  Requires: Optimization Toolbox (lsqlin, lsqnonlin), Signal Processing
-%  Toolbox (sgolayfilt, xcorr). Runtime: about 20 minutes.
+%  Cache: paper/cache/p53_figures.mat (results + the settings that produced
+%  them), reloaded when the settings match; recompute = true refits.
+%
+%  Requires: Optimization Toolbox, Signal Processing Toolbox.
+%  Runtime: about 25 minutes without the cache, seconds with it.
 % =========================================================================
-
 clear; close all; clc;
 thisDir = fileparts(mfilename('fullpath'));
-addpath(genpath(fullfile(thisDir, '..', '..', '..', 'src')));
-dataDir = fullfile(thisDir, '..', '..', '..', 'p53 Data');
+root = fullfile(thisDir, '..', '..');
+addpath(genpath(fullfile(root, 'src')));  addpath(fullfile(root, 'paper', 'utils'));
+dataDir = fullfile(root, 'p53 Data');
+recompute = false;
+cache_file = fullfile(root, 'paper', 'cache', 'p53_figures.mat');   % results only (gitignored)
 
 %% --- SETTINGS (same as p53_risindy.m) -------------------------------------
-rng(42);                              % noise, bootstraps and SR3 restarts
+seed = 42;                                % rng(seed) at the start of (A) and of (B)
 n_cells = 6;  dt = 0.05;  sg_window = 7;
 tau = 1.0;  hill_k0 = 0.4;  hill_n = 4;
 t_half_mdm2 = 0.5;  t_half_p53 = 0.5;  lambda = 0.05;
-T_sim = 120;  osc_frac = 0.2;
+T_sim = 120;  osc_frac = 0.2;  T_show = 48;
 ri_opts = struct('eta_pin', 0.4, 'eta_weight', 0.4, 'eta_drain', 0, ...
                  'n_iter', 60, 'w_threshold', 1e2, 'prior', 'SpikeSlab');
 K_check = 100;
 sr3 = struct('start', [0.5 2], 'p_lb', [0.05 1], 'p_ub', [1 10]);
-noise_list = [0 0.02 0.05 0.10];      % x SD of each trace
-n_rep      = 20;
+noise_list = [0 0.02 0.05 0.10];  n_rep = 20;  n_mc = 100;
 
-reg_col   = [0, 7];  dvar = 1;  target = logical([0 0 0 1 0 0 1]);
+col_names = {'1','x','x^2','y','y^2','xy','H'};
+reg_col = [0, 7];  dvar = 1;
 libfun_kn = @(x, y, d, k0, n) [ones(size(x)), x, x.^2, y, y.^2, x.*y, max(d,0).^n ./ (k0^n + max(d,0).^n)];
+target = {logical([0 0 0 1 0 0 1]), logical([1 0 0 0 0 1 0])};   % regulated (Mdm2) eq, other (p53) eq
 labels = {'RI-SINDy', 'RI loop, LS Hill', 'Bounded SINDy', 'Hill removed', 'Ensemble-SINDy', ...
           'Nullcline-SINDy', 'SR3, K0 n search', 'SR3, K0 n fixed', 'Traditional SINDy'};
-n_m = numel(labels);  nL = numel(noise_list);
-F = struct('n', zeros(nL, n_m), 'exact', zeros(nL, n_m), 'sust', zeros(nL, n_m));
-V = struct('share', {cell(nL, n_m)}, 'amp', {cell(nL, n_m)}, 'rx', {cell(nL, n_m)}, ...
-           'ry', {cell(nL, n_m)}, 'rel', {cell(nL, n_m)}, 'hill', {cell(nL, n_m)});
+n_m = numel(labels);
+bnd = @(y) deal({[0, -inf, -inf, -inf, -inf, -inf], [0, 0, 0, -inf, -inf, -inf]}, ...
+                {[inf, 0, 0, 0, 0, -log(2)/(t_half_p53*mean(y))], [0, inf, inf, -log(2)/t_half_mdm2, 0, 0]});
+settings = struct('seed', seed, 'dt', dt, 'sg', sg_window, 'tau', tau, 'k0', hill_k0, 'n', hill_n, ...
+                  'th', [t_half_p53 t_half_mdm2], 'lambda', lambda, 'T_sim', T_sim, 'T_show', T_show, 'ri_opts', ri_opts, ...
+                  'K_check', K_check, 'sr3', sr3, 'noise', noise_list, 'n_rep', n_rep, 'n_mc', n_mc, 'lib', func2str(libfun_kn));
 
-%% --- RUN ------------------------------------------------------------------
-for l = 1:nL
-  for c = 1:n_cells
-    A  = readmatrix(fullfile(dataDir, sprintf('p53_cell%d.csv', c)));
-    t  = (0:dt:A(end,1))';
-    X0 = max([interp1(A(:,1), sgolayfilt(A(:,2), 3, sg_window), t, 'spline'), ...
-              interp1(A(:,1), sgolayfilt(A(:,3), 3, sg_window), t, 'spline')], 0);   % reference
-    for r = 1:n_rep
-        if noise_list(l) == 0 && r > 1, break; end      % no noise: one fit is enough
-        xa = A(:,2) + noise_list(l)*std(A(:,2))*randn(size(A,1), 1);
-        ya = A(:,3) + noise_list(l)*std(A(:,3))*randn(size(A,1), 1);
-        X  = max([interp1(A(:,1), sgolayfilt(xa, 3, sg_window), t, 'spline'), ...
-                  interp1(A(:,1), sgolayfilt(ya, 3, sg_window), t, 'spline')], 0);
-        dXdt = [smooth_derivative(X(:,1), dt, 3, 11), smooth_derivative(X(:,2), dt, 3, 11)];
+%% --- DATA -----------------------------------------------------------------
+D = cell(1, n_cells);
+for c = 1:n_cells
+    A = readmatrix(fullfile(dataDir, sprintf('p53_cell%d.csv', c)));  t = (0:dt:A(end,1))';
+    X = max([interp1(A(:,1), sgolayfilt(A(:,2), 3, sg_window), t, 'spline'), ...
+             interp1(A(:,1), sgolayfilt(A(:,3), 3, sg_window), t, 'spline')], 0);
+    D{c} = struct('A', A, 't', t, 'X', X, 'dX', [smooth_derivative(X(:,1), dt, 3, 11), smooth_derivative(X(:,2), dt, 3, 11)]);
+end
 
-        % BOUNDS on physical coefficients, columns [1, x, x^2, y, y^2, x*y] (see p53_risindy.m)
-        lb = {[0, -inf, -inf, -inf, -inf, -inf], [0, 0, 0, -inf, -inf, -inf]};
-        ub = {[inf, 0, 0, 0, 0, -log(2)/(t_half_p53*mean(X(:,2)))], [0, inf, inf, -log(2)/t_half_mdm2, 0, 0]};
-
-        R = fit_all_methods(t, X, dXdt, libfun_kn, dvar, tau, hill_k0, hill_n, lb, ub, reg_col, ...
-                            lambda, ri_opts, K_check, sr3, true(1, n_m));
+%% --- COMPUTE (or load) ----------------------------------------------------
+hit = false;
+if ~recompute && isfile(cache_file), C = load(cache_file);  hit = isequal(C.settings, settings); end
+if hit
+    res = C.res;  fprintf('Loaded cached results (%s)\n', cache_file);
+else
+    % (A) central fits, as p53_method_comparison.m (same random stream)
+    rng(seed);
+    res.A = struct('R', {cell(1, n_cells)}, 'sims', {cell(n_cells, n_m)}, 'band', {cell(1, n_cells)}, 'rel', nan(1, n_cells));
+    for c = 1:n_cells
+        t = D{c}.t;  X = D{c}.X;  [lb, ub] = bnd(X(:,2));
+        R = fit_all_methods(t, X, D{c}.dX, libfun_kn, dvar, tau, hill_k0, hill_n, lb, ub, reg_col, lambda, ri_opts, K_check, sr3, true(1, n_m));
+        res.A.R{c} = R;
         for m = 1:n_m
-            F.n(l,m) = F.n(l,m) + 1;
-            if ~R.ok(m), continue; end
-            Xi  = R.Xi{m};  lib = @(a, b, d) libfun_kn(a, b, d, R.k0(m), R.n(m));
-            Th  = lib(X(:,1) + R.off(m,1), X(:,2) + R.off(m,2), get_delayed(t, X(:,1), tau) + R.off(m,1));
-            s   = score_model(simulate(Xi, lib, t, X, dvar, tau, dt, T_sim, R.off(m,:)), X0, dt, osc_frac);
-            F.exact(l,m) = F.exact(l,m) + isequal(Xi(:,2)' ~= 0, target);
-            F.sust(l,m)  = F.sust(l,m) + s.sustained;
-            V.share{l,m}(end+1) = hill_share(Th, Xi(:,2), 7);
-            V.amp{l,m}(end+1) = s.amp(1);   V.rx{l,m}(end+1) = s.rmse(1);
-            V.ry{l,m}(end+1)  = s.rmse(2);  V.rel{l,m}(end+1) = s.rel_sys;  V.hill{l,m}(end+1) = Xi(7,2);
+            lib = @(a, b, d) libfun_kn(a, b, d, R.k0(m), R.n(m));
+            res.A.sims{c,m} = simulate(R.Xi{m}, lib, t, X, dvar, tau, dt, T_sim, R.off(m,:));
         end
+        if R.ok(1)
+            s = score_model(res.A.sims{c,1}, X, dt, osc_frac);  res.A.rel(c) = s.rel_sys;
+        end
+        fprintf('central fit, cell %d done\n', c);
     end
-  end
-  fprintf('noise %.0f%% done\n', 100*noise_list(l));
+    lib0 = @(a, b, d) libfun_kn(a, b, d, hill_k0, hill_n);  nS = round(T_show/dt) + 1;
+    for c = 1:n_cells                                % band, as p53_risindy.m (seed 42 + cell)
+        if ~res.A.R{c}.ok(1), continue; end
+        t = D{c}.t;  X = D{c}.X;  [lb, ub] = bnd(X(:,2));
+        [~, Vr] = fit_risindy(lib0(X(:,1), X(:,2), get_delayed(t, X(:,1), tau)), D{c}.dX, lb, ub, reg_col, 'drift', ri_opts, 0);
+        Xi = res.A.R{c}.Xi{1};
+        [lo, hi] = mc_uq_propagate(@(Xs) first_rows(simulate(Xs, lib0, t, X, dvar, tau, dt, T_show, [0 0]), nS), ...
+                                   Xi, Vr .* (Xi ~= 0), n_mc, 42 + c);
+        res.A.band{c} = struct('lo', lo, 'hi', hi);
+    end
+
+    % (B) noise realizations, as p53_noise_realizations.m (same random stream and loop order)
+    rng(seed);
+    res.B = noise_init(numel(noise_list), n_cells*n_rep, n_m);
+    for l = 1:numel(noise_list)
+        for c = 1:n_cells
+            A = D{c}.A;  t = D{c}.t;
+            for r = 1:n_rep
+                if noise_list(l) == 0 && r > 1, break; end
+                xa = A(:,2) + noise_list(l)*std(A(:,2))*randn(size(A,1), 1);
+                ya = A(:,3) + noise_list(l)*std(A(:,3))*randn(size(A,1), 1);
+                X = max([interp1(A(:,1), sgolayfilt(xa, 3, sg_window), t, 'spline'), ...
+                         interp1(A(:,1), sgolayfilt(ya, 3, sg_window), t, 'spline')], 0);
+                dXdt = [smooth_derivative(X(:,1), dt, 3, 11), smooth_derivative(X(:,2), dt, 3, 11)];
+                [lb, ub] = bnd(X(:,2));
+                R = fit_all_methods(t, X, dXdt, libfun_kn, dvar, tau, hill_k0, hill_n, lb, ub, reg_col, lambda, ri_opts, K_check, sr3, true(1, n_m));
+                res.B = noise_score(res.B, l, (c-1)*n_rep + r, R, 2, target, libfun_kn, t, X, D{c}.X, dvar, tau, dt, ...
+                                    T_sim, osc_frac, @simulate, @score_model);
+            end
+        end
+        fprintf('noise %.0f%% done\n', 100*noise_list(l));
+    end
+    if ~isfolder(fileparts(cache_file)), mkdir(fileparts(cache_file)); end
+    save(cache_file, 'settings', 'res');  fprintf('Saved results to %s\n', cache_file);
 end
 
 %% --- RESULTS --------------------------------------------------------------
-ms = @(v) sprintf('%.2f+/-%.2f', mean(v, 'omitnan'), std(v, 'omitnan'));
-fprintf('\n%-18s %6s %8s %8s %13s %13s %13s %13s %13s %13s\n', 'method', 'noise', '{y,Hill}', 'oscil.', ...
-        'Hill share', 'amp p53', 'RMSE p53', 'RMSE Mdm2', 'rel L2 (sys)', 'Hill coef');
-for m = 1:n_m
-    for l = 1:nL
-        fprintf('%-18s %5.0f%% %7.0f%% %7.0f%% %13s %13s %13s %13s %13s %13s\n', labels{m}, 100*noise_list(l), ...
-                100*F.exact(l,m)/F.n(l,m), 100*F.sust(l,m)/F.n(l,m), ms(V.share{l,m}), ms(V.amp{l,m}), ...
-                ms(V.rx{l,m}), ms(V.ry{l,m}), ms(V.rel{l,m}), ms(V.hill{l,m}));
+conv = find(isfinite(res.A.rel));  [~, o] = sort(res.A.rel(conv));  c_main = conv(o(ceil(numel(conv)/2)));
+fprintf('RI-SINDy system-wide rel L2 per cell (central): %s; main-text cell (median of converged): %d\n', ...
+        mat2str(res.A.rel, 3), c_main);
+print_noise_tables(res.B, labels, noise_list, {'Mdm2 = {y, H}', 'p53 = {1, xy}'}, {'p53', 'Mdm2'}, col_names);
+
+%% --- FIGURES --------------------------------------------------------------
+opt = struct('dt', dt, 'T_show', T_show, 'species', {{'p53', 'Mdm2'}}, 'ylim', [0 1.2], 't_fit', [], ...
+             'obs', [], 'band', [], 'ylab', 'normalized level');
+% (1) main-text cell; (2) every method against noise; (3..) the other cells (supplement)
+for c = [c_main, setdiff(1:n_cells, c_main)]
+    o = opt;  o.band = res.A.band{c};
+    f = plot_method_grid(D{c}.t, D{c}.X, res.A.sims(c,:), res.A.R{c}.ok, labels, o);  f.Name = sprintf('p53_grid_cell%d', c);
+    if c == c_main
+        f = plot_noise_metrics(noise_list, noise_panels(res.B, {'Mdm2 eq = \{y, H\} (%)', 'p53 eq = \{1, xy\} (%)'}, ...
+                           {'p53', 'Mdm2'}, [0 1.2], [0 0.6]), labels);  f.Name = 'p53_noise';
     end
 end
-fprintf('(rates over %d fits per noise level, %d at 0%%; rel L2 is system-wide: both variables stacked)\n', ...
-        n_cells*n_rep, n_cells);
+fprintf('figure order: cell %d grid, noise, then cells %s\n', c_main, mat2str(setdiff(1:n_cells, c_main)));
 
-%% --- FIGURE ---------------------------------------------------------------
-figure('Color', 'w', 'Position', [60 60 1300 380]);
-mk = {'-o', '--s', '-^', ':x', '-.d', '--v', ':>', '-<', '--p'};
-pn = {100*F.exact ./ F.n, 'Mdm2 eq = \{y, Hill\} (% of fits)', [0 100];
-      100*F.sust  ./ F.n, 'sustained oscillation (% of fits)', [0 100];
-      cellfun(@(v) mean(v, 'omitnan'), V.amp), 'amplitude ratio p53 (model / data)', [0 1.2];
-      cellfun(@(v) mean(v, 'omitnan'), V.rx),  'RMSE p53', [0 0.6]};
-for q = 1:4
-    subplot(1, 4, q);  hold on;
-    for m = 1:n_m, plot(100*noise_list, pn{q,1}(:,m), mk{m}, 'LineWidth', 1.1); end
-    xlabel('added noise (% of trace SD)');  ylabel(pn{q,2});  ylim(pn{q,3});  box on;
-    if q == 4, legend(labels, 'FontSize', 6, 'Location', 'best'); end
+function Y = first_rows(X, n)
+    Y = X(1:n, :);
 end
-sgtitle('p53-Mdm2: repeated noise realizations');
-
 
 %% =========================================================================
 %  ALGORITHM BLOCK (identical in every Hes1 and p53 script)

@@ -1,21 +1,24 @@
 %% =========================================================================
-%  p53-Mdm2 supplementary test -- sensitivity to every assumed setting
+%  p53-Mdm2 supplementary test -- repeated noise realizations, every method
 %
-%  Repeats the fit of paper/p53_app/p53_risindy.m (same library and lsqlin
-%  bounds) on all six cells while one pair of settings is swept:
-%    (A) Hill half-saturation K0 x Hill exponent n
-%    (B) half-life prior (both proteins) x delay tau; the half-life prior
-%        sets two lsqlin bounds, so this is the sensitivity to the bounds
-%    (C) threshold lambda x relaxation factor eta (eta_pin, Eq. 28)
-%    (D) sparsity prior: Spike-and-Slab, Laplace, Horseshoe
-%  for RI-SINDy and bounded SINDy (which has no eta and no prior).
-%  Mapped: share of Mdm2 production carried by the delayed Hill term; cells
-%  whose Mdm2 equation is exactly {y, Hill}; cells whose free-running model
-%  sustains an oscillation. A RI-SINDy fit that does not converge is left
-%  out of the share and counts as a failure in the counts.
+%  Adds measurement noise to each digitized trace (noise_level x SD of the
+%  trace, per variable, at the 0.25 h sample times), repeats the fits of
+%  p53_method_comparison.m (same nine methods, library and lsqlin bounds)
+%  n_rep times per cell and noise level, and reports mean +/- SD over all
+%  cells and realizations of
+%    - % of fits whose Mdm2 equation is exactly {y, Hill} and whose p53
+%      equation is exactly {1, x*y} (basal production, Mdm2-mediated
+%      degradation), over all fits and over converged fits
+%    - % of fits whose free-running model sustains an oscillation
+%    - share of Mdm2 production carried by the Hill term
+%    - p53 amplitude ratio (model SD / data SD)
+%    - RMSE per variable and system-wide relative L2 error (both variables
+%      stacked), against the noise-free digitized trace
+%  A RI-SINDy fit that does not converge counts as a failure in the rates
+%  and is left out of the averages.
 %
 %  Requires: Optimization Toolbox (lsqlin, lsqnonlin), Signal Processing
-%  Toolbox (sgolayfilt, xcorr). Runtime: about 5 minutes. No random numbers.
+%  Toolbox (sgolayfilt, xcorr). Runtime: about 20 minutes.
 % =========================================================================
 
 clear; close all; clc;
@@ -23,180 +26,130 @@ thisDir = fileparts(mfilename('fullpath'));
 addpath(genpath(fullfile(thisDir, '..', '..', '..', 'src')));
 dataDir = fullfile(thisDir, '..', '..', '..', 'p53 Data');
 
-%% --- SETTINGS (central values = p53_risindy.m) ----------------------------
+%% --- SETTINGS (same as p53_risindy.m) -------------------------------------
+rng(42);                              % noise, bootstraps and SR3 restarts
 n_cells = 6;  dt = 0.05;  sg_window = 7;
-tau = 1.0;  hill_k0 = 0.4;  hill_n = 4;  t_half = 0.5;  lambda = 0.05;
+tau = 1.0;  hill_k0 = 0.4;  hill_n = 4;
+t_half_mdm2 = 0.5;  t_half_p53 = 0.5;  lambda = 0.05;
 T_sim = 120;  osc_frac = 0.2;
 ri_opts = struct('eta_pin', 0.4, 'eta_weight', 0.4, 'eta_drain', 0, ...
                  'n_iter', 60, 'w_threshold', 1e2, 'prior', 'SpikeSlab');
 K_check = 100;
-
-k0_list    = 0.2:0.1:0.7;                  % (A) Hill half-saturation (normalized units)
-n_list     = 1:6;                          % (A) Hill exponent
-thalf_list = [15 20 30 45 60 90];          % (B) half-life prior, both proteins (min)
-tau_list   = [0.5 0.75 1.0 1.25 1.5 2.0];  % (B) delay (h)
-lam_list   = [0.01 0.02 0.05 0.1 0.2 0.5]; % (C) threshold, log-spaced
-eta_list   = [0.1 0.2 0.4 0.6 0.8 1.0];    % (C) relaxation factor
-prior_list = {'SpikeSlab', 'Laplace', 'Horseshoe'};   % (D)
+sr3 = struct('start', [0.5 2], 'p_lb', [0.05 1], 'p_ub', [1 10]);
+noise_list = [0 0.02 0.05 0.10];      % x SD of each trace
+n_rep      = 20;
 
 reg_col   = [0, 7];  dvar = 1;  target = logical([0 0 0 1 0 0 1]);
 libfun_kn = @(x, y, d, k0, n) [ones(size(x)), x, x.^2, y, y.^2, x.*y, max(d,0).^n ./ (k0^n + max(d,0).^n)];
+labels = {'RI-SINDy', 'RI loop, LS Hill', 'Bounded SINDy', 'Hill removed', 'Ensemble-SINDy', ...
+          'Nullcline-SINDy', 'SR3, K0 n search', 'SR3, K0 n fixed', 'Traditional SINDy'};
+n_m = numel(labels);  nL = numel(noise_list);
+F = struct('n', zeros(nL, n_m), 'exact', zeros(nL, n_m), 'sust', zeros(nL, n_m), ...
+           'p53', zeros(nL, n_m), 'conv', zeros(nL, n_m));
+target_p53 = logical([1 0 0 0 0 1 0]);   % p53 eq {1, x*y}: basal production, Mdm2-mediated degradation
+S = cell(n_m, 2);                         % support patterns of every fit (p53 eq, Mdm2 eq)
+V = struct('share', {cell(nL, n_m)}, 'amp', {cell(nL, n_m)}, 'rx', {cell(nL, n_m)}, ...
+           'ry', {cell(nL, n_m)}, 'rel', {cell(nL, n_m)}, 'hill', {cell(nL, n_m)});
 
-%% --- DATA -----------------------------------------------------------------
-D = cell(n_cells, 1);
-for c = 1:n_cells
-    A = readmatrix(fullfile(dataDir, sprintf('p53_cell%d.csv', c)));
-    t = (0:dt:A(end,1))';
-    x = max(interp1(A(:,1), sgolayfilt(A(:,2), 3, sg_window), t, 'spline'), 0);
-    y = max(interp1(A(:,1), sgolayfilt(A(:,3), 3, sg_window), t, 'spline'), 0);
-    D{c} = struct('t', t, 'X', [x, y], 'dXdt', [smooth_derivative(x, dt, 3, 11), smooth_derivative(y, dt, 3, 11)]);
-end
-% BOUNDS on physical coefficients, columns [1, x, x^2, y, y^2, x*y] (see p53_risindy.m)
-bounds = @(y, th) deal({[0, -inf, -inf, -inf, -inf, -inf], [0, 0, 0, -inf, -inf, -inf]}, ...
-                       {[inf, 0, 0, 0, 0, -log(2)/(th*mean(y))], [0, inf, inf, -log(2)/th, 0, 0]});
-run_cell = @(c, k0, n, tu, th, lam, opts) score_cell(D{c}, k0, n, tu, th, lam, opts, K_check, ...
-               libfun_kn, bounds, reg_col, dvar, target, dt, T_sim, osc_frac);
+%% --- RUN ------------------------------------------------------------------
+for l = 1:nL
+  for c = 1:n_cells
+    A  = readmatrix(fullfile(dataDir, sprintf('p53_cell%d.csv', c)));
+    t  = (0:dt:A(end,1))';
+    X0 = max([interp1(A(:,1), sgolayfilt(A(:,2), 3, sg_window), t, 'spline'), ...
+              interp1(A(:,1), sgolayfilt(A(:,3), 3, sg_window), t, 'spline')], 0);   % reference
+    for r = 1:n_rep
+        if noise_list(l) == 0 && r > 1, break; end      % no noise: one fit is enough
+        xa = A(:,2) + noise_list(l)*std(A(:,2))*randn(size(A,1), 1);
+        ya = A(:,3) + noise_list(l)*std(A(:,3))*randn(size(A,1), 1);
+        X  = max([interp1(A(:,1), sgolayfilt(xa, 3, sg_window), t, 'spline'), ...
+                  interp1(A(:,1), sgolayfilt(ya, 3, sg_window), t, 'spline')], 0);
+        dXdt = [smooth_derivative(X(:,1), dt, 3, 11), smooth_derivative(X(:,2), dt, 3, 11)];
 
-%% --- (A) K0 x n and (B) half-life x tau -----------------------------------
-grids = {n_list, k0_list, 'A';  tau_list, thalf_list, 'B'};
-Z = struct();
-for g = 1:2
-    rows = grids{g,1};  cols = grids{g,2};
-    sh = nan(numel(rows), numel(cols), 2);  ex = zeros(size(sh));  os = zeros(size(sh));
-    for i = 1:numel(rows)
-        for j = 1:numel(cols)
-            if g == 1, k0 = cols(j);  n = rows(i);  tu = tau;     th = t_half;
-            else,      k0 = hill_k0;  n = hill_n; tu = rows(i);  th = cols(j)/60; end
-            shc = nan(n_cells, 2);
-            for c = 1:n_cells
-                r = run_cell(c, k0, n, tu, th, lambda, ri_opts);
-                shc(c,:) = r.share;  ex(i,j,:) = ex(i,j,:) + reshape(r.exact, 1, 1, 2);
-                os(i,j,:) = os(i,j,:) + reshape(r.sust, 1, 1, 2);
-            end
-            sh(i,j,:) = mean(shc, 1, 'omitnan');
+        % BOUNDS on physical coefficients, columns [1, x, x^2, y, y^2, x*y] (see p53_risindy.m)
+        lb = {[0, -inf, -inf, -inf, -inf, -inf], [0, 0, 0, -inf, -inf, -inf]};
+        ub = {[inf, 0, 0, 0, 0, -log(2)/(t_half_p53*mean(X(:,2)))], [0, inf, inf, -log(2)/t_half_mdm2, 0, 0]};
+
+        R = fit_all_methods(t, X, dXdt, libfun_kn, dvar, tau, hill_k0, hill_n, lb, ub, reg_col, ...
+                            lambda, ri_opts, K_check, sr3, true(1, n_m));
+        for m = 1:n_m
+            F.n(l,m) = F.n(l,m) + 1;
+            if ~R.ok(m), continue; end
+            F.conv(l,m) = F.conv(l,m) + 1;
+            Xi  = R.Xi{m};  lib = @(a, b, d) libfun_kn(a, b, d, R.k0(m), R.n(m));
+            Th  = lib(X(:,1) + R.off(m,1), X(:,2) + R.off(m,2), get_delayed(t, X(:,1), tau) + R.off(m,1));
+            s   = score_model(simulate(Xi, lib, t, X, dvar, tau, dt, T_sim, R.off(m,:)), X0, dt, osc_frac);
+            F.exact(l,m) = F.exact(l,m) + isequal(Xi(:,2)' ~= 0, target);
+            F.sust(l,m)  = F.sust(l,m) + s.sustained;
+            F.p53(l,m)   = F.p53(l,m) + isequal(Xi(:,1)' ~= 0, target_p53);
+            S{m,1}{end+1} = char('0' + (Xi(:,1)' ~= 0));  S{m,2}{end+1} = char('0' + (Xi(:,2)' ~= 0));
+            V.share{l,m}(end+1) = hill_share(Th, Xi(:,2), 7);
+            V.amp{l,m}(end+1) = s.amp(1);   V.rx{l,m}(end+1) = s.rmse(1);
+            V.ry{l,m}(end+1)  = s.rmse(2);  V.rel{l,m}(end+1) = s.rel_sys;  V.hill{l,m}(end+1) = Xi(7,2);
         end
     end
-    Z.(grids{g,3}) = struct('share', sh, 'exact', ex, 'sust', os);
-    fprintf('sweep %s done\n', grids{g,3});
-end
-
-%% --- (C) lambda x eta -----------------------------------------------------
-exC = zeros(numel(eta_list), numel(lam_list));  osC = exC;
-exS = zeros(1, numel(lam_list));  osS = exS;
-for i = 1:numel(eta_list)
-    o = ri_opts;  o.eta_pin = eta_list(i);
-    for j = 1:numel(lam_list)
-        for c = 1:n_cells
-            r = run_cell(c, hill_k0, hill_n, tau, t_half, lam_list(j), o);
-            exC(i,j) = exC(i,j) + r.exact(1);  osC(i,j) = osC(i,j) + r.sust(1);
-            if i == 1, exS(j) = exS(j) + r.exact(2);  osS(j) = osS(j) + r.sust(2); end
-        end
-    end
-end
-fprintf('sweep C done\n');
-
-%% --- (D) sparsity prior ---------------------------------------------------
-P = struct('ok', [], 'exact', [], 'sust', [], 'hill', [], 'hill_sd', []);
-for q = 1:numel(prior_list)
-    o = rmfield(ri_opts, 'prior');  o.prior = prior_list{q};
-    okq = 0;  exq = 0;  osq = 0;  hq = [];  sq = [];
-    for c = 1:n_cells
-        r = run_cell(c, hill_k0, hill_n, tau, t_half, lambda, o);
-        okq = okq + r.ok;  exq = exq + r.exact(1);  osq = osq + r.sust(1);
-        if r.ok, hq(end+1) = r.hill;  sq(end+1) = r.hill_sd; end %#ok<AGROW>
-    end
-    P(q) = struct('ok', okq, 'exact', exq, 'sust', osq, 'hill', hq, 'hill_sd', sq);
+  end
+  fprintf('noise %.0f%% done\n', 100*noise_list(l));
 end
 
 %% --- RESULTS --------------------------------------------------------------
-labels = {'RI-SINDy', 'Bounded SINDy'};
-show = @(name, M, rl, cl, fmt) fprintf('\n%s   (rows %s, columns %s)\n%s', name, rl{1}, cl{1}, ...
-        [sprintf('%8s', ''), sprintf('%8.2f', cl{2}), newline, ...
-         sprintf(['%8.2f' repmat(fmt, 1, numel(cl{2})) '\n'], [rl{2}(:), M]')]);
-for m = 1:2
-    show(sprintf('(A) %s: Hill share', labels{m}),        Z.A.share(:,:,m), {'n', n_list}, {'K0', k0_list}, '%8.2f');
-    show(sprintf('(A) %s: cells oscillating', labels{m}), Z.A.sust(:,:,m),  {'n', n_list}, {'K0', k0_list}, '%8.0f');
-    show(sprintf('(A) %s: cells {y, Hill}', labels{m}),   Z.A.exact(:,:,m), {'n', n_list}, {'K0', k0_list}, '%8.0f');
-    show(sprintf('(B) %s: Hill share', labels{m}),        Z.B.share(:,:,m), {'tau (h)', tau_list}, {'half-life (min)', thalf_list}, '%8.2f');
-    show(sprintf('(B) %s: cells oscillating', labels{m}), Z.B.sust(:,:,m),  {'tau (h)', tau_list}, {'half-life (min)', thalf_list}, '%8.0f');
-    show(sprintf('(B) %s: cells {y, Hill}', labels{m}),   Z.B.exact(:,:,m), {'tau (h)', tau_list}, {'half-life (min)', thalf_list}, '%8.0f');
-end
-show('(C) RI-SINDy: cells {y, Hill}',   exC, {'eta', eta_list}, {'lambda', lam_list}, '%8.0f');
-show('(C) RI-SINDy: cells oscillating', osC, {'eta', eta_list}, {'lambda', lam_list}, '%8.0f');
-fprintf('\n(C) Bounded SINDy vs lambda %s: cells {y, Hill} %s, cells oscillating %s\n', ...
-        mat2str(lam_list), mat2str(exS), mat2str(osS));
-tot = @(M) sum(M(:));
-fprintf('\nOver all %d (A) and (B) settings x %d cells: oscillating cell-settings RI %d vs SINDy %d; {y, Hill} RI %d vs SINDy %d\n', ...
-        numel(Z.A.sust(:,:,1)) + numel(Z.B.sust(:,:,1)), n_cells, ...
-        tot(Z.A.sust(:,:,1)) + tot(Z.B.sust(:,:,1)), tot(Z.A.sust(:,:,2)) + tot(Z.B.sust(:,:,2)), ...
-        tot(Z.A.exact(:,:,1)) + tot(Z.B.exact(:,:,1)), tot(Z.A.exact(:,:,2)) + tot(Z.B.exact(:,:,2)));
-fprintf('\n(D) RI-SINDy, sparsity prior (central setting)\n');
-fprintf('%-10s %10s %10s %12s %20s %18s\n', 'prior', 'converged', '{y, Hill}', 'oscillating', 'Hill coef', 'Hill posterior SD');
-for q = 1:numel(prior_list)
-    fprintf('%-10s %8d/%d %8d/%d %10d/%d %12.2f +/- %.2f %18.3f\n', prior_list{q}, P(q).ok, n_cells, P(q).exact, n_cells, ...
-            P(q).sust, n_cells, mean(P(q).hill), std(P(q).hill), mean(P(q).hill_sd));
-end
-
-%% --- FIGURES (pcolor on cell edges so every grid cell is drawn) -----------
-edges = @(v) [v(1) - (v(2)-v(1))/2, (v(1:end-1) + v(2:end))/2, v(end) + (v(end)-v(end-1))/2];
-pad   = @(z) [z, z(:,end); z(end,:), z(end,end)];
-spec  = {'A', k0_list, n_list, 'Hill half-saturation K_0', 'Hill exponent n', 'Hill parameters K_0 and n';
-         'B', thalf_list, tau_list, 'half-life prior (min)', 'delay \tau (h)', 'half-life prior and delay'};
-for g = 1:2
-    [XX, YY] = meshgrid(edges(spec{g,2}), edges(spec{g,3}));
-    figure('Color', 'w', 'Position', [80 80 900 640]);
-    for m = 1:2
-        fl = {'share', 'sust'};  tl = {'Hill share of Mdm2 production', sprintf('cells (of %d) oscillating', n_cells)};
-        lim = {[0 1], [0 n_cells]};
-        for q = 1:2
-            subplot(2, 2, (m-1)*2 + q);
-            pcolor(XX, YY, pad(Z.(spec{g,1}).(fl{q})(:,:,m)));  caxis(lim{q});  colorbar;
-            set(gca, 'XTick', spec{g,2}, 'YTick', spec{g,3}, 'FontSize', 8, 'Layer', 'top');
-            xlabel(spec{g,4});  ylabel(spec{g,5});
-            title(sprintf('%s: %s', labels{m}, tl{q}), 'FontWeight', 'normal', 'FontSize', 9);
-        end
-    end
-    sgtitle(sprintf('p53-Mdm2: sensitivity to the %s', spec{g,6}));
-end
-[XX, YY] = meshgrid(exp(edges(log(lam_list))), edges(eta_list));
-figure('Color', 'w', 'Position', [80 80 1250 360]);
-C3 = {exC, 'RI-SINDy: cells with Mdm2 eq = \{y, Hill\}'; osC, 'RI-SINDy: cells oscillating'};
-for q = 1:2
-    subplot(1, 3, q);
-    pcolor(XX, YY, pad(C3{q,1}));  caxis([0 n_cells]);  colorbar;  set(gca, 'XScale', 'log');
-    set(gca, 'XTick', lam_list, 'YTick', eta_list, 'FontSize', 8, 'Layer', 'top');
-    xlabel('threshold \lambda');  ylabel('relaxation \eta');  title(C3{q,2}, 'FontWeight', 'normal', 'FontSize', 9);
-end
-subplot(1, 3, 3);
-semilogx(lam_list, exS, '-s', lam_list, osS, '--o', 'LineWidth', 1.2);  ylim([0 n_cells]);
-xlabel('threshold \lambda');  ylabel('cells');  legend({'\{y, Hill\}', 'oscillating'}, 'Location', 'best');
-title('Bounded SINDy (no \eta)', 'FontWeight', 'normal', 'FontSize', 9);  box on;
-sgtitle('p53-Mdm2: sensitivity to \lambda and \eta');
-
-
-%% =========================================================================
-%  Fit one cell with RI-SINDy and bounded SINDy at one setting and score it
-%% =========================================================================
-function r = score_cell(Dc, k0, n, tu, th, lam, opts, K_check, libfun_kn, bounds, reg_col, dvar, target, dt, T_sim, osc_frac)
-    t = Dc.t;  X = Dc.X;  [lb, ub] = bounds(X(:,2), th);
-    Theta = libfun_kn(X(:,1), X(:,2), get_delayed(t, X(:,dvar), tu), k0, n);
-    [Xi, Xi_var, ok] = fit_risindy(Theta, Dc.dXdt, lb, ub, reg_col, 'drift', opts, K_check);
-    Xi(abs(Xi) < lam) = 0;
-    XiS = zeros(7, 2);
-    XiS(:,1) = stlsq_bounded(Theta, Dc.dXdt(:,1), [lb{1}, 0], [ub{1}, 0],   lam, []);
-    XiS(:,2) = stlsq_bounded(Theta, Dc.dXdt(:,2), [lb{2}, 0], [ub{2}, inf], lam, 7);
-    lib = @(a, b, d) libfun_kn(a, b, d, k0, n);
-    M = {Xi, XiS};  use = [ok, true];
-    r.ok = ok;  r.share = nan(1, 2);  r.exact = false(1, 2);  r.sust = false(1, 2);
-    r.hill = Xi(7,2);  r.hill_sd = sqrt(Xi_var(7,2));
-    for m = 1:2
-        if ~use(m), continue; end
-        r.share(m) = hill_share(Theta, M{m}(:,2), 7);
-        r.exact(m) = isequal(M{m}(:,2)' ~= 0, target);
-        s = score_model(simulate(M{m}, lib, t, X, dvar, tu, dt, T_sim, [0 0]), X, dt, osc_frac);
-        r.sust(m) = s.sustained;
+ms = @(v) sprintf('%.2f+/-%.2f', mean(v, 'omitnan'), std(v, 'omitnan'));
+fprintf('\n%-18s %6s %8s %8s %13s %13s %13s %13s %13s %13s\n', 'method', 'noise', '{y,Hill}', 'oscil.', ...
+        'Hill share', 'amp p53', 'RMSE p53', 'RMSE Mdm2', 'rel L2 (sys)', 'Hill coef');
+for m = 1:n_m
+    for l = 1:nL
+        fprintf('%-18s %5.0f%% %7.0f%% %7.0f%% %13s %13s %13s %13s %13s %13s\n', labels{m}, 100*noise_list(l), ...
+                100*F.exact(l,m)/F.n(l,m), 100*F.sust(l,m)/F.n(l,m), ms(V.share{l,m}), ms(V.amp{l,m}), ...
+                ms(V.rx{l,m}), ms(V.ry{l,m}), ms(V.rel{l,m}), ms(V.hill{l,m}));
     end
 end
+fprintf('(rates over %d fits per noise level, %d at 0%%; rel L2 is system-wide: both variables stacked)\n', ...
+        n_cells*n_rep, n_cells);
+
+fprintf('\nEquation structure: %% of all fits (non-converged fits count as failures) / %% of converged fits\n');
+fprintf('%-18s %6s %10s %17s %19s\n', 'method', 'noise', 'converged', 'p53 = {1, xy}', 'Mdm2 = {y, Hill}');
+for m = 1:n_m
+    for l = 1:nL
+        fprintf('%-18s %5.0f%% %9.0f%% %8.0f%% / %5.1f%% %10.0f%% / %5.1f%%\n', labels{m}, 100*noise_list(l), ...
+                100*F.conv(l,m)/F.n(l,m), 100*F.p53(l,m)/F.n(l,m), 100*F.p53(l,m)/F.conv(l,m), ...
+                100*F.exact(l,m)/F.n(l,m), 100*F.exact(l,m)/F.conv(l,m));
+    end
+end
+cn = {'1', 'x', 'x^2', 'y', 'y^2', 'xy', 'H'};
+nm_of = @(p) strjoin(cn(p == '1'), ',');  eq_name = {'p53', 'Mdm2'};
+fprintf('\nMost frequent structures per method (converged fits, all noise levels pooled)\n');
+for m = 1:n_m
+    for v = 1:2
+        if isempty(S{m,v}), continue; end
+        [u, ~, k] = unique(S{m,v});  cnt = accumarray(k(:), 1);  [cnt, o] = sort(cnt, 'descend');  u = u(o);
+        txt = arrayfun(@(i) sprintf('{%s} %.0f%%', nm_of(u{i}), 100*cnt(i)/sum(cnt)), 1:min(3, numel(u)), 'UniformOutput', false);
+        fprintf('%-18s %-5s %s\n', labels{m}, eq_name{v}, strjoin(txt, ';  '));
+    end
+end
+
+%% --- FIGURE ---------------------------------------------------------------
+fig = figure('Color', 'w', 'Position', [60 60 1200 820]);
+tl = tiledlayout(fig, 2, 3, 'TileSpacing', 'compact', 'Padding', 'compact');
+mk = {'-o', '--s', '-^', ':x', '-.d', '--v', ':>', '-<', '--p'};
+pn = {100*F.p53   ./ F.n, 'p53 eq = \{1, xy\} (%)', [-3 103];
+      100*F.exact ./ F.n, 'Mdm2 eq = \{y, Hill\} (%)', [-3 103];
+      100*F.sust  ./ F.n, 'sustained oscillation (%)', [-3 103];
+      cellfun(@(v) mean(v, 'omitnan'), V.amp), 'p53 amplitude ratio', [0 1.2];
+      cellfun(@(v) mean(v, 'omitnan'), V.rx),  'RMSE p53', [0 0.6];
+      cellfun(@(v) mean(v, 'omitnan'), V.ry),  'RMSE Mdm2', [0 0.6]};
+for q = 1:6
+    ax = nexttile(tl);  hold(ax, 'on');  box(ax, 'on');
+    h = gobjects(1, n_m);  grey = [0 0 0.12 0.24 0.36 0.46 0.56 0.66 0.74];   % as Fig 5: RI-SINDy blue, baselines graded greys
+    for m = n_m:-1:1                                % RI-SINDy drawn on top
+        if m == 1, col = [0 0.35 0.75];  lw = 2.6;  ms = 9;  fc = col;
+        else,      col = grey(m)*[1 1 1];  lw = 1.3;  ms = 7;  fc = 'w';  end
+        h(m) = plot(ax, 100*noise_list, pn{q,1}(:,m), mk{m}, 'Color', col, 'LineWidth', lw, 'MarkerSize', ms, 'MarkerFaceColor', fc);
+    end
+    ylabel(ax, pn{q,2});  ylim(ax, pn{q,3});  xticks(ax, 100*noise_list);
+    if q > 3, xlabel(ax, 'noise (% of SD)'); else, ax.XTickLabel = []; end
+end
+lg = legend(h, labels, 'Orientation', 'horizontal', 'NumColumns', 3, 'Box', 'off');  lg.Layout.Tile = 'south';
+set(findall(fig, '-property', 'FontSize'), 'FontSize', 18);
 
 
 %% =========================================================================
