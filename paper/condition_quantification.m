@@ -1,197 +1,363 @@
-% hill_conditioning_low_degree.m
-% (a) Condition-number penalty of adding Hill terms to a low-degree polynomial
-%     library, computed via QR decomposition of the Z-SCORE STANDARDIZED
-%     library (mean-centered, unit variance per column) -- replaces the
-%     unit-L2-norm ("colnorm") normalization used previously. kappa is taken
-%     as cond(R) from the economy QR factorization, which equals cond of the
-%     standardized matrix itself (Q is orthonormal) but is computed via QR
-%     for consistency with the QR-based diagnostic used elsewhere.
-% (a2) Ridge-regularized penalty: kappa_lambda = sqrt[(sigma_max^2+lambda)/
-%      (sigma_min^2+lambda)] from Theta'Theta + lambda*I, with lambda set
-%      per-degree to sigma_min^2 at the worst case (m = max Hill terms) for
-%      that degree. The square root puts this on the same scale as cond(A)
-%      (a ratio of singular values, not squared singular values / eigenvalues
-%      of Theta'Theta) so it is directly comparable to (a) and (a3). This is
-%      NOT the same matrix as (a)/(a3) regardless -- see the shrinkage
-%      caveat printed below the table.
-% (a3) Same penalty on the RAW, unnormalized library, for comparison.
-% Verification only; no disk writes. Data: Goodwin limit cycle (n = 12).
+%% =========================================================================
+%  Figure 2: conditioning and coefficient accuracy with and without the Hill
+%  column (R2-4, R1-m5)
+%
+%  Synthetic Hes1 truth of hes1_twin_benchmark.m with n = 6 (a = d = 1.8,
+%  b = 20, c = 4, K0 = 2.7, tau = 0.3 h; limit cycle, period 2 h). The model
+%  is run through a 40 h burn-in; the window is 3 whole periods (zero net
+%  drift, no start-up transient), sampled 3 times per period (every 0.67 h,
+%  close to experimental time-lapse sampling), with measurement noise
+%  0-20% of each series' SD. Library [1, M, M^2, P, P^2] + Hill, the bounds
+%  of hes1_twin_benchmark.m, decay prior exact (f = 1.0) or 10% loose (0.9).
+%  Reported (mean +/- SD over n_rep realizations): absolute condition
+%  numbers of the unit-norm library with and without the Hill column, their
+%  ratio and the Hill variance inflation factor; coefficient and Hill
+%  errors and exact structure of RI-SINDy, the LS-Hill ablation and bounded
+%  SINDy (the ablation scores as bounded SINDy, so the gain is the drift
+%  balance's).
+%  Figure: (a) condition number, H regressed vs H removed; (b) coefficient
+%  error vs noise, RI-SINDy and bounded SINDy, exact and loose half-life.
+%  Realizations run in parallel, each on its own substream of a seeded
+%  generator. Requires Optimization, Signal Processing and Parallel
+%  Computing Toolboxes. Runtime: about 3 minutes on 16 cores.
+% =========================================================================
 clear; clc;
-% ---- Data ------------------------------------------------------------------
-n = 10; a = 10; b = 1; c = 0.5; K = 1;
-f = @(t,s) [a/(1+(s(3)/K)^n) - b*s(1); b*s(1) - c*s(2); c*s(2) - c*s(3)];
-[~,S] = ode45(f, 0:0.05:800, [0.1 0.2 0.5], odeset('RelTol',1e-10,'AbsTol',1e-10));
-X = S(8001:end,:);
-% ---- Hill terms: [variable, threshold quantile, 1 = repression / 0 = activation]
-spec = [3 0.5 1; 1 0.5 0; 2 0.5 1; 3 0.7 0; 1 0.3 1; 2 0.7 0];
-Hc = zeros(size(X,1), size(spec,1));
-for j = 1:size(spec,1)
-    x = X(:,spec(j,1)); Kj = qtl(x, spec(j,2));
-if spec(j,3), Hc(:,j) = 1./(1 + (x/Kj).^n);
-else,         Hc(:,j) = x.^n ./ (Kj^n + x.^n); end
+addpath(genpath(fullfile(fileparts(mfilename('fullpath')), '..', 'src')));
+dt = 0.02;  lambda = 0.05;
+ri_opts = struct('eta_pin', 0.4, 'eta_weight', 0.4, 'eta_drain', 0, 'n_iter', 60, 'w_threshold', 1e2, 'prior', 'SpikeSlab');
+sr3 = struct('start', [1.5 4], 'p_lb', [0.5 1], 'p_ub', [10 20]);
+a = 1.8;  d = 1.8;  K0 = 2.7;
+n = 6;  tau = 0.3;  b = 20;  c = 4;      % Fig 5 truth
+pM = [0 0; 1 0; 2 0; 0 1; 0 2];  p = 6;   % paper library [1, M, M^2, P, P^2] + Hill
+n_rep = 20;  ncyc = 3;  sp = 3;  nz_l = [0 0.02 0.05 0.10 0.20];  f_l = [1.0 0.9];
+[tg, ~, ~, Xc, per] = twin_sp(a, b, c, d, K0, n, tau, ncyc, 8, dt, 0);
+Th = lib_eval(pM, Xc(:,1), Xc(:,2), get_delayed(tg, Xc(:,2), tau), K0, n);  B = Th(:,1:p-1);  H = Th(:,p);
+kB = cond(B./vecnorm(B));  kBH = cond(Th./vecnorm(Th));  r = H - B*(B\H);  vif = sum((H-mean(H)).^2)/sum(r.^2);
+fprintf('period %.2f h, sampled every %.2f h; kappa %.0f (H regressed) -> %.0f (H removed), %.2fx, Hill VIF %.0f\n', per, per/sp, kBH, kB, kBH/kB, vif);
+[I2, I3, I4] = ndgrid(1:numel(nz_l), 1:2, 1:n_rep);  J = [I2(:) I3(:) I4(:)];
+nJ = size(J,1);  out = nan(nJ, 9);
+parfor j = 1:nJ
+    rs = RandStream('Threefry', 'Seed', 2026);  rs.Substream = j;  RandStream.setGlobalStream(rs);
+    nz = nz_l(J(j,1));  f = f_l(J(j,2));
+    lf = @(m, q, dd, k0, nn) lib_eval(pM, m, q, dd, k0, nn);
+    lb = {[0, -inf, -inf, -inf, -inf], [0, 0, 0, -inf, -inf]};  ub = {[0, -f*a, 0, 0, 0], [0, inf, inf, -f*d, 0]};
+    Xi_true = zeros(6,2);  Xi_true([2 6],1) = [-a; b];  Xi_true([2 4],2) = [c; -d];
+    [tg, X, dXdt] = twin_sp(a, b, c, d, K0, n, tau, ncyc, sp, dt, nz);
+    R = fit_all_methods(tg, X, dXdt, lf, 2, tau, K0, n, lb, ub, [6 0], lambda, ri_opts, 100, sr3, logical([1 1 1 0 0 0 0 0 0]));
+    e = nan(1, 9);
+    for q = 1:3
+        if ~R.ok(q), continue; end
+        Xi = R.Xi{q};  e(3*q-2:3*q) = [100*norm(Xi - Xi_true,'fro')/norm(Xi_true,'fro'), 100*(Xi(6,1)-b)/b, isequal(Xi~=0, Xi_true~=0)];
+    end
+    out(j,:) = e;
 end
-% ---- (a) kappa vs number of Hill terms, degrees 1-3, QR ON STANDARDIZED LIB --
-%      NOTE: the constant column from poly_lib is dropped before
-%      standardizing. Mean-centering a column of ones produces an exact
-%      zero column (rank-deficient -> cond = Inf), and the intercept
-%      carries no separate information once every column is centered.
-dA = 1:3; m = 0:size(spec,1);
-kapQR    = zeros(numel(dA), numel(m));
-kapRaw   = zeros(numel(dA), numel(m));   % (a3) same thing, no preprocessing at all
-kapRidge = zeros(numel(dA), numel(m));   % (a2) ridge, lambda ~= sigma_min^2 per degree
-shrink   = zeros(numel(dA), numel(m));   % shrinkage factor, printed as a caveat
-lambda_by_degree = zeros(numel(dA), 1);
-for i = 1:numel(dA)
-    P = poly_lib(X, dA(i));
-    Pnc = P(:,2:end);                  % drop constant column for the QR/standardized version
+Em = nan(numel(nz_l), 2, 3);  Es = Em;
+fprintf('%4s %3s | %-22s %-22s %-22s | %s\n', 'nz', 'f', 'RI cerr (herr)', 'LS-Hill cerr (herr)', 'bounded cerr (herr)', 'exact RI/LS/bnd');
+for i3 = 1:2, for i2 = 1:numel(nz_l)
+    k = J(:,1)==i2 & J(:,2)==i3;  v = out(k,:);  mv = mean(v, 1, 'omitnan');  sv = std(v, 0, 1, 'omitnan');
+    for q = 1:3, Em(i2,i3,q) = mv(3*q-2);  Es(i2,i3,q) = sv(3*q-2); end
+    fprintf('%3.0f%% %3.1f | %5.1f+/-%4.1f (%+5.1f) %5.1f+/-%4.1f (%+5.1f) %5.1f+/-%4.1f (%+5.1f) | %3.0f%%/%3.0f%%/%3.0f%%\n', 100*nz_l(i2), f_l(i3), ...
+        mv(1), sv(1), mv(2), mv(4), sv(4), mv(5), mv(7), sv(7), mv(8), 100*mv(3), 100*mv(6), 100*mv(9));
+end, end
 
-    % lambda for this degree: sigma_min^2 of the raw library at the worst
-    % case (m = max), matching the single-lambda choice used previously.
-    A_worst = [P Hc(:,1:m(end))];
-    sv2_worst = svd(A_worst).^2;
-    lambda_by_degree(i) = min(sv2_worst);
-
-for j = 1:numel(m)
-        A     = [P Hc(:,1:m(j))];      % raw version keeps the constant column
-        Anc   = [Pnc Hc(:,1:m(j))];    % standardized version does not
-        kapQR(i,j)  = qr_cond(stdz(Anc));
-        kapRaw(i,j) = cond(A);
-
-        sv2 = svd(A).^2;
-        s2min_j = min(sv2); s2max_j = max(sv2);
-        lam = lambda_by_degree(i);
-        % sqrt() converts this from a ratio of eigenvalues of Theta'Theta
-        % (squared singular values) to a ratio of singular values, so it
-        % is on the same scale as cond(A) used for (a) and (a3).
-        kapRidge(i,j) = sqrt((s2max_j + lam) / (s2min_j + lam));
-        shrink(i,j)   = s2min_j / (s2min_j + lam);
-end
-end
-% ---- Table ------------------------------------------------------------------
-fprintf('\nkappa(Theta), QR on standardized library, vs number of Hill terms m\n%3s', 'd');
-for k = m, fprintf('%10s', sprintf('m=%d',k)); end
-fprintf('\n');
-for i = 1:numel(dA), fprintf('%3d', dA(i)); fprintf('%10.1e', kapQR(i,:)); fprintf('\n'); end
-fprintf('\nkappa ratio to polynomial-only, QR/standardized\n');
-for i = 1:numel(dA), fprintf('%3d', dA(i)); fprintf('%10.1f', kapQR(i,:)/kapQR(i,1)); fprintf('\n'); end
-
-fprintf('\nkappa_lambda(Theta), ridge (lambda ~= sigma_min^2 per degree, sqrt-scaled), vs number of Hill terms m\n%3s', 'd');
-for k = m, fprintf('%10s', sprintf('m=%d',k)); end
-fprintf('\n');
-for i = 1:numel(dA)
-    fprintf('%3d [lam=%.2e]', dA(i), lambda_by_degree(i));
-    fprintf('%10.1e', kapRidge(i,:)); fprintf('\n');
-end
-fprintf('\nkappa ratio to polynomial-only, ridge\n');
-for i = 1:numel(dA), fprintf('%3d', dA(i)); fprintf('%10.1f', kapRidge(i,:)/kapRidge(i,1)); fprintf('\n'); end
-fprintf('\nRidge shrinkage on the worst direction, sigma_min^2/(sigma_min^2+lambda)\n');
-fprintf('(near 0 = that direction is suppressed, not resolved; near 1 = negligible regularization)\n%3s', 'd');
-for k = m, fprintf('%10s', sprintf('m=%d',k)); end
-fprintf('\n');
-for i = 1:numel(dA), fprintf('%3d', dA(i)); fprintf('%10.4f', shrink(i,:)); fprintf('\n'); end
-
-fprintf('\nkappa(Theta), RAW library, vs number of Hill terms m\n%3s', 'd');
-for k = m, fprintf('%10s', sprintf('m=%d',k)); end
-fprintf('\n');
-for i = 1:numel(dA), fprintf('%3d', dA(i)); fprintf('%10.1e', kapRaw(i,:)); fprintf('\n'); end
-fprintf('\nkappa ratio to polynomial-only, RAW library\n');
-for i = 1:numel(dA), fprintf('%3d', dA(i)); fprintf('%10.1f', kapRaw(i,:)/kapRaw(i,1)); fprintf('\n'); end
-% ---- Figure ---------------------------------------------------------------
-figure('Color','w','Position',[100 100 1300 340]);
-ax1 = subplot(1,3,1);
-semilogy(m, kapQR ./ kapQR(:,1), '-o', 'LineWidth', 1.5);
-xlabel('Number of Hill terms'); ylabel('\kappa / \kappa_{B}');
-legend(arrayfun(@(k) sprintf('d = %d', k), dA, 'UniformOutput', false), 'Location', 'northwest');
-title('(a) Condition scaling \kappa / \kappa_{B} Standardized'); grid on;
-ax2 = subplot(1,3,2);
-semilogy(m, kapRidge ./ kapRidge(:,1), '-o', 'LineWidth', 1.5);
-xlabel('Number of Hill terms'); ylabel('\kappa / \kappa_{B}');
-legend(arrayfun(@(k) sprintf('d = %d', k), dA, 'UniformOutput', false), 'Location', 'northwest');
-title('(a2) Condition scaling \kappa / \kappa_{B} Ridge'); grid on;
-ax3 = subplot(1,3,3);
-semilogy(m, kapRaw ./ kapRaw(:,1), '-o', 'LineWidth', 1.5);
-xlabel('Number of Hill terms'); ylabel('\kappa / \kappa_{B}');
-legend(arrayfun(@(k) sprintf('d = %d', k), dA, 'UniformOutput', false), 'Location', 'northwest');
-title('(a3) Condition scaling \kappa / \kappa_{B}'); grid on;
-linkaxes([ax1 ax2 ax3], 'y');
-ylim(ax1, [1e0 1e2]);
-yticks(ax1, [1e0 1e1 1e2]);
-set(findall(gcf, '-property', 'FontSize'), 'FontSize', 16);
-% ---- Local functions --------------------------------------------------------
-function P = poly_lib(X, d)
-    nv = size(X,2);
-    P = ones(size(X,1), 1);
-for k = 1:d
-        idx = nchoosek(1:nv+k-1, k) - (0:k-1);
-for r = 1:size(idx,1)
-            P = [P prod(X(:, idx(r,:)), 2)]; %#ok<AGROW>
-end
-end
-end
-function A = colnorm(A)
-    A = A ./ vecnorm(A);
-end
-function As = stdz(A)
-    % Mean-center and scale to unit variance, column by column.
-    mu = mean(A,1); sd = std(A,0,1); sd(sd==0) = 1;
-    As = (A - mu) ./ sd;
-end
-function k = qr_cond(A)
-    % Condition number via the R factor of an economy QR decomposition.
-    % cond(R) == cond(A) since Q has orthonormal columns; this exists so
-    % the computation is explicitly framed as a QR-based diagnostic
-    % rather than a direct cond() call on A itself.
-    [~, R] = qr(A, 0);
-    k = cond(R);
-end
-function v = qtl(x, q)
-    xs = sort(x);
-    v = xs(max(1, round(q*numel(xs))));
-end
-
-function plot_generic_heatmap(M, labels, ttl)
-imagesc(M, [-1 1]);
-axis square;
-colormap(parula);
-cb = colorbar; cb.Label.String = 'correlation';
-n = numel(labels);
-set(gca, 'XTick', 1:n, 'XTickLabel', labels, 'XTickLabelRotation', 45, ...
-    'YTick', 1:n, 'YTickLabel', labels, 'TickLabelInterpreter','tex');
-title(ttl, 'Interpreter','tex');
-end
-
-function names = poly_lib_names(nv, d, vars)
-% Mirrors poly_lib's column-generation order exactly, so labels line
-% up with poly_lib(X,d)'s actual columns.
-names = {'1'};
-for k = 1:d
-    idx = nchoosek(1:nv+k-1, k) - (0:k-1);
-    for r = 1:size(idx,1)
-        parts = vars(idx(r,:));
-        names{end+1} = combine_term(parts); %#ok<AGROW>
+%% --- FIGURE ----------------------------------------------------------------
+fig = figure('Color', 'w', 'Position', [80 200 1200 520]);
+tl = tiledlayout(fig, 1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
+co = lines(2);
+ax = nexttile(tl);  hold(ax, 'on');  box(ax, 'on');
+bh = bar(ax, [1 2], [kBH kB], 0.6, 'FaceColor', 'flat');  bh.CData = [co(2,:); co(1,:)];
+text(ax, 2, 0.75*kBH, [sprintf('%.1f', kBH/kB) '\times lower'], 'HorizontalAlignment', 'center');
+text(ax, [1 2], [kBH kB] + 0.03*kBH, {sprintf('%.0f', kBH), sprintf('%.0f', kB)}, 'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom');
+set(ax, 'XTick', [1 2], 'XTickLabel', {'H regressed', 'H removed'});  xlim(ax, [0.4 2.6]);  ylim(ax, [0 1.2*kBH]);
+ylabel(ax, 'condition number \kappa');
+ax = nexttile(tl);  hold(ax, 'on');  box(ax, 'on');
+lsty = {'-', '--'};  h = gobjects(1, 4);  xo = [-0.25 0.25];
+for i3 = 1:2
+    for q = [3 1]
+        k = (q == 3) + 1;  col = co(k,:);
+        h(2*(i3-1) + k) = errorbar(ax, 100*nz_l + xo(k), Em(:,i3,q), Es(:,i3,q), lsty{i3}, 'Marker', 'o', 'Color', col, ...
+            'LineWidth', 1.8, 'MarkerSize', 8, 'MarkerFaceColor', col*(i3 == 1) + (i3 == 2));
     end
 end
+set(ax, 'XTick', 100*nz_l);  xlim(ax, [-1 21]);  ylim(ax, [0 45]);
+xlabel(ax, 'noise (%)');  ylabel(ax, 'coefficient error (%)');
+lg = legend(h, {'RI-SINDy, exact t_{1/2}', 'bounded SINDy, exact t_{1/2}', 'RI-SINDy, t_{1/2} 10% loose', 'bounded SINDy, t_{1/2} 10% loose'}, 'Orientation', 'horizontal', 'NumColumns', 2, 'Box', 'off');
+lg.Layout.Tile = 'south';
+set(findall(fig, '-property', 'FontSize'), 'FontSize', 18);
+
+function Th = lib_eval(pM, m, q, dd, k0, nn)
+    Th = [cell2mat(arrayfun(@(k) m.^pM(k,1) .* q.^pM(k,2), 1:size(pM,1), 'UniformOutput', false)), 1 ./ (1 + (max(dd, 0)/k0).^nn)];
 end
 
-function s = combine_term(parts)
-u = unique(parts, 'stable');
-s = '';
-for i = 1:numel(u)
-    cnt = sum(strcmp(parts, u{i}));
-    if cnt == 1
-        s = [s u{i}]; %#ok<AGROW>
+function [tg, X, dXdt, Xc, per] = twin_sp(a, b, c, d, K0, n, tau, ncyc, sp, dt, noise)
+    % Simulated from (M, P) = (0.7, 1.0) through a T_burn h burn-in that is discarded, so the
+    % window lies on the limit cycle. The window is the whole number of periods that fits in
+    % T h (zero net drift from start to end, the setting the drift balance assumes); it is
+    % sampled at about dt_sample h (exactly n_s equal steps across the window).
+    T_burn = 40;  h = 0.0025;  Tf = T_burn + 30;  N = round(Tf/h) + 1;  t = (0:N-1)'*h - T_burn;  L = round(tau/h);
+    M = zeros(N,1);  P = zeros(N,1);  M(1) = 0.7;  P(1) = 1.0;
+    for k = 2:N
+        if k-1-L >= 1, Pd = P(k-1-L); else, Pd = P(1); end
+        M(k) = M(k-1) + h*(-a*M(k-1) + b/(1 + (Pd/K0)^n));
+        P(k) = P(k-1) + h*( c*M(k-1) - d*P(k-1));
+    end
+    w = t >= 0;  u = M(w) - mean(M(w));  tw = t(w);  up = tw(find(u(1:end-1) < 0 & u(2:end) >= 0));
+    per = mean(diff(up));                                       % limit-cycle period
+    T = round(ncyc*per/dt)*dt;  dt_sample = per/sp;            % ncyc whole periods, sp samples per period
+    ts = linspace(0, T, round(T/dt_sample) + 1)';  tg = (0:dt:T)';
+    Ms = interp1(t, M, ts);  Ps = interp1(t, P, ts);
+    X  = [interp1(ts, Ms + noise*std(Ms)*randn(size(Ms)), tg, 'spline'), ...
+          interp1(ts, Ps + noise*std(Ps)*randn(size(Ps)), tg, 'spline')];
+    Xc = [interp1(t, M, tg), interp1(t, P, tg)];
+    dXdt = [smooth_derivative(X(:,1), dt, 3, 11), smooth_derivative(X(:,2), dt, 3, 11)];
+end
+
+%% =========================================================================
+%  ALGORITHM BLOCK (identical in every Hes1 and p53 script)
+%% =========================================================================
+function R = fit_all_methods(t, X, dXdt, libfun_kn, dvar, tau, k0, n, lb, ub, reg_col, lambda, ri_opts, K_check, sr3, use)
+    % Fits the nine methods listed in the comparison scripts. lb{v}, ub{v}:
+    % physical bounds on every column except the Hill column, which is the
+    % last column and active in the equation with reg_col > 0.
+    Theta = libfun_kn(X(:,1), X(:,2), get_delayed(t, X(:,dvar), tau), k0, n);
+    p = size(Theta, 2);  nv = size(dXdt, 2);  h = p;  rv = find(reg_col > 0);
+    lbH = lb;  ubH = ub;
+    for v = 1:nv
+        if reg_col(v) > 0, lbH{v} = [lb{v}, 0];  ubH{v} = [ub{v}, inf];
+        else,              lbH{v} = [lb{v}, 0];  ubH{v} = [ub{v}, 0];   end
+    end
+    nm = 9;  R.Xi = repmat({zeros(p, nv)}, 1, nm);  R.ok = false(1, nm);  R.secs = zeros(1, nm);
+    R.k0 = k0*ones(1, nm);  R.n = n*ones(1, nm);  R.off = zeros(nm, 2);
+    keepv = @(v) h*(v == rv);
+    for m = find(use)
+        tic;
+        switch m
+            case {1, 2}                                   % RI-SINDy / LS-Hill ablation
+                modes = {'drift', 'ls'};
+                [Xi, ~, R.ok(m)] = fit_risindy(Theta, dXdt, lb, ub, reg_col, modes{m}, ri_opts, K_check);
+            case 3                                        % bounded SINDy
+                Xi = zeros(p, nv);
+                for v = 1:nv, Xi(:,v) = stlsq_bounded(Theta, dXdt(:,v), lbH{v}, ubH{v}, lambda, nonzeros(keepv(v))); end
+                R.ok(m) = true;
+            case 4                                        % Hill removed from the library
+                Xi = zeros(p, nv);
+                for v = 1:nv, Xi(1:p-1,v) = stlsq_bounded(Theta(:,1:p-1), dXdt(:,v), lb{v}, ub{v}, lambda, []); end
+                R.ok(m) = true;
+            case 5                                        % Ensemble-SINDy
+                N = size(Theta, 1);  nb = 100;  B = zeros(p, nv, nb);
+                for b = 1:nb
+                    idx = randi(N, N, 1);
+                    for v = 1:nv, B(:,v,b) = stlsq_bounded(Theta(idx,:), dXdt(idx,v), lbH{v}, ubH{v}, lambda, nonzeros(keepv(v))); end
+                end
+                Xi = zeros(p, nv);
+                for v = 1:nv
+                    for j = 1:p
+                        kept = squeeze(B(j,v,:));  kept = kept(kept ~= 0);
+                        if numel(kept) >= 0.5*nb, Xi(j,v) = median(kept); end
+                    end
+                end
+                R.ok(m) = true;
+            case 6                                        % Nullcline-SINDy
+                sc = @(off) nullcline_score(off, t, X, dXdt, libfun_kn, dvar, tau, k0, n, lbH, ubH, lambda, keepv);
+                off = fminsearch(sc, [0 0], optimset('Display', 'off', 'MaxIter', 80));
+                [~, Xi] = sc(off);  R.off(m,:) = off;  R.ok(m) = true;
+            case {7, 8}                                   % SR3, (K0, n) searched / fixed
+                [Xi, R.k0(m), R.n(m)] = sr3_fit(t, X, dXdt, libfun_kn, dvar, tau, lbH, ubH, rv, lambda, ...
+                                                 sr3, m == 8, k0, n);
+                R.ok(m) = true;
+            case 9                                        % Traditional SINDy, no bounds
+                Xi = zeros(p, nv);
+                for v = 1:nv, Xi(:,v) = stlsq_bounded(Theta, dXdt(:,v), -inf(1,p), inf(1,p), lambda, []); end
+                R.ok(m) = true;
+        end
+        Xi(abs(Xi) < lambda) = 0;
+        R.Xi{m} = Xi;  R.secs(m) = toc;
+    end
+end
+
+function [Xi, Xi_var, ok] = fit_risindy(Theta, dXdt, lb, ub, reg_col, mode, opts, K_check)
+    % RI-SINDy through src/risindy.m. reg_col(v) is the regulatory column of
+    % equation v (0 = none); those columns are never regressed. lb{v}, ub{v}
+    % are PHYSICAL bounds on the other columns and are converted here to the
+    % normalized units risindy.m works in. mode 'drift' = drift balance
+    % (RI-SINDy); 'ls' = least squares on the residual (ablation).
+    pinned = unique(reg_col(reg_col > 0));
+    free   = setdiff(1:size(Theta, 2), pinned);
+    cs = vecnorm(Theta(:, free), 2, 1);  ts = vecnorm(dXdt, 2, 1);
+    lbN = cell(1, numel(lb));  ubN = lbN;
+    for v = 1:numel(lb), lbN{v} = lb{v} .* cs / ts(v);  ubN{v} = ub{v} .* cs / ts(v); end
+    f = @(XiN, XiN_var, vi, col_scale, target_scale) ...
+        reg_coef(XiN, XiN_var, vi, col_scale, target_scale, Theta, dXdt, reg_col, pinned, free, mode);
+    [Xi, Xi_var] = risindy(Theta, dXdt, f, pinned, lbN, ubN, opts);
+    ok = true;
+    if K_check > 0
+        o = opts;  o.n_iter = K_check;
+        Xi2 = risindy(Theta, dXdt, f, pinned, lbN, ubN, o);
+        ok = all(abs(Xi2(pinned,:) - Xi(pinned,:)) <= 0.01*abs(Xi(pinned,:)) + 1e-6, 'all');
+    end
+end
+
+function [pin_val, pin_var] = reg_coef(XiN, XiN_var, vi, cs, ts, Theta, dXdt, reg_col, pinned, free, mode)
+    % Regulatory coefficient of equation vi, in normalized units.
+    % 'drift': xi_R = -D_B/D_R (Eq. 25), variance by the delta method (Eq. 26-27).
+    % 'ls':    xi_R = least-squares fit of the Hill column to the residual.
+    % Both carry the sign bound xi_R >= 0 (the direction of regulation is known).
+    pin_val = zeros(numel(pinned), 1);  pin_var = pin_val;
+    if reg_col(vi) == 0, return; end
+    h = reg_col(vi);  k = find(pinned == h);  cs = cs(:);  s = ts(vi);
+    xiB  = XiN(free, vi) * s ./ cs(free);
+    varB = XiN_var(free, vi) * s^2 ./ cs(free).^2;
+    H = Theta(:, h);
+    if strcmp(mode, 'drift')
+        D_R = mean(H);
+        xi_R = -mean(Theta(:, free) * xiB) / D_R;
+        g = mean(Theta(:, free), 1)' / D_R;
     else
-        s = [s u{i} '^' num2str(cnt)]; %#ok<AGROW>
+        r = dXdt(:, vi) - Theta(:, free) * xiB;
+        xi_R = (H' * r) / (H' * H);
+        g = (Theta(:, free)' * H) / (H' * H);
     end
-end
+    pin_val(k) = max(xi_R, 0) * cs(h) / s;
+    pin_var(k) = sum(g.^2 .* varB) * cs(h)^2 / s^2;
 end
 
-function names = hill_lib_names(spec, vars)
-names = cell(1, size(spec,1));
-for j = 1:size(spec,1)
-    v = vars{spec(j,1)};
-    q = spec(j,2);
-    if spec(j,3), ttype = 'rep'; else, ttype = 'act'; end
-    names{j} = sprintf('H_{%s}(%s,Q%.0f)', ttype, v, 100*q);
+function xi = stlsq_bounded(Theta, dxdt, lb, ub, lambda, keep)
+    % sequentially thresholded least squares with lsqlin bounds; columns in
+    % keep are never thresholded
+    o = optimoptions('lsqlin', 'Display', 'none');
+    active = true(size(Theta, 2), 1);
+    for k = 1:15
+        xi = zeros(size(Theta, 2), 1);
+        xi(active) = lsqlin(Theta(:, active), dxdt, [], [], [], [], lb(active), ub(active), [], o);
+        new_active = abs(xi) >= lambda & active;
+        new_active(keep) = true;
+        if isequal(new_active, active), break; end
+        active = new_active;
+    end
+    xi(~active) = 0;
 end
+
+function [score, Xi] = nullcline_score(off, t, X, dXdt, libfun_kn, dvar, tau, k0, n, lbH, ubH, lambda, keepv)
+    % bounded SINDy on data shifted by off; fit on the first 70% of the rows,
+    % score on the last 30%
+    Th = libfun_kn(X(:,1) + off(1), X(:,2) + off(2), get_delayed(t, X(:,dvar), tau) + off(dvar), k0, n);
+    N = size(Th, 1);  tr = 1:round(0.7*N);  va = round(0.7*N)+1:N;
+    Xi = zeros(size(Th, 2), size(dXdt, 2));
+    for v = 1:size(dXdt, 2), Xi(:,v) = stlsq_bounded(Th(tr,:), dXdt(tr,v), lbH{v}, ubH{v}, lambda, nonzeros(keepv(v))); end
+    res = dXdt(va,:) - Th(va,:)*Xi;
+    R2  = 1 - sum(res.^2, 'all') / max(sum((dXdt(va,:) - mean(dXdt(va,:), 1)).^2, 'all'), 1e-8);
+    score = (1 - R2) + 0.01*nnz(Xi);
+end
+
+function [W, k0, n] = sr3_fit(t, X, dXdt, libfun_kn, dvar, tau, lbH, ubH, rv, lambda, sr3, fixed, k0_fix, n_fix)
+    % relax-and-split: bounded least squares pulled toward a sparse copy W,
+    % hard threshold on W (Hill exempt in its equation), and, unless fixed,
+    % a nonlinear least-squares update of the Hill parameters (K0, n)
+    nu = 0.05;  ts = vecnorm(dXdt, 2, 1);  d = get_delayed(t, X(:,dvar), tau);
+    if fixed, k0 = k0_fix;  n = n_fix; else, k0 = sr3.start(1);  n = sr3.start(2); end
+    lo = optimoptions('lsqlin', 'Display', 'none');
+    no = optimoptions('lsqnonlin', 'Display', 'off', 'MaxIterations', 60);
+    p = numel(lbH{1});  W = zeros(p, numel(lbH));
+    for outer = 1:15
+        Th  = libfun_kn(X(:,1), X(:,2), d, k0, n);
+        csS = vecnorm(Th, 2, 1);  csS = max(csS, 1e-3*median(csS));   % colscale floor
+        ThN = Th ./ csS;  Xi = zeros(size(W));
+        for v = 1:numel(lbH)
+            xiN = lsqlin([ThN; eye(p)/sqrt(nu)], [dXdt(:,v)/ts(v); (W(:,v).*csS'/ts(v))/sqrt(nu)], ...
+                         [], [], [], [], lbH{v}.*csS/ts(v), ubH{v}.*csS/ts(v), [], lo);
+            Xi(:,v) = xiN * ts(v) ./ csS';
+        end
+        W = Xi;  W(abs(W) < lambda) = 0;  W(p,rv) = Xi(p,rv);
+        if fixed, continue; end
+        best = inf;  starts = [k0, n; sr3.p_lb + rand(3,2).*(sr3.p_ub - sr3.p_lb)];
+        for s = 1:size(starts, 1)
+            [q, cost] = lsqnonlin(@(q) sr3_residual(q, X, d, dXdt, Xi, libfun_kn), starts(s,:), sr3.p_lb, sr3.p_ub, no);
+            if cost < best, best = cost;  k0 = q(1);  n = q(2); end
+        end
+    end
+end
+
+function res = sr3_residual(q, X, d, dXdt, Xi, libfun_kn)
+    % model residual with Hill parameters q = [K0, n]; the last entry keeps
+    % the Hill column from vanishing
+    Th  = libfun_kn(X(:,1), X(:,2), d, q(1), q(2));
+    res = [reshape(Th*Xi - dXdt, [], 1); 5/max(norm(Th(:,end)), 1e-6)];
+end
+
+function sh = hill_share(Theta, xi, h)
+    % share of the equation's mean production carried by the Hill term
+    contrib = xi' .* mean(Theta, 1);
+    pos = contrib(contrib > 0);
+    sh = 0;  if ~isempty(pos), sh = max(contrib(h), 0) / sum(pos); end
+end
+
+function X = simulate(Xi, libfun, t, Xdata, dvar, tau, dt, T, off)
+    % delay-aware Euler step from the first data point; the measured delayed
+    % variable is the history for t < tau; off is a state offset of the library
+    N = round(T/dt) + 1;  L = round(tau/dt);
+    X = nan(N, 2);  X(1,:) = Xdata(1,:);
+    for k = 2:N
+        if k-1-L >= 1, d = X(k-1-L, dvar); else, d = interp1(t, Xdata(:,dvar), max((k-2)*dt - tau, 0)); end
+        X(k,:) = X(k-1,:) + dt * (libfun(X(k-1,1) + off(1), X(k-1,2) + off(2), d + off(dvar)) * Xi);
+        if any(~isfinite(X(k,:))) || any(abs(X(k,:)) > 1e3), X(k:end,:) = NaN;  break; end
+    end
+end
+
+function s = score_model(Xsim, Xd, dt, osc_frac)
+    % behaviour of a free-running model against the data window
+    W = Xsim(1:size(Xd,1), :);
+    s.rmse    = sqrt(mean((W - Xd).^2, 1));
+    s.rel     = vecnorm(W - Xd) ./ vecnorm(Xd);
+    s.rel_sys = norm(W - Xd, 'fro') / norm(Xd, 'fro');       % system-wide, both variables
+    s.level   = mean(W, 1) ./ mean(Xd, 1) - 1;
+    s.amp     = std(W, 0, 1) ./ std(Xd, 0, 1);
+    late      = Xsim(round(end/2):end, :);
+    s.sustained = all(isfinite(late(:))) && all(std(late, 0, 1) > osc_frac * std(Xd, 0, 1));
+    s.period = NaN;  s.lag = NaN;
+    if isequal(Xsim, Xd), late = Xd; end                    % the data themselves: whole window
+    if s.sustained || isequal(Xsim, Xd)
+        u = late(:,1) - mean(late(:,1));  w = late(:,2) - mean(late(:,2));
+        [ac, lg] = xcorr(u, min(round(20/dt), numel(u) - 1), 'coeff');     % period: first
+        ac = ac(lg > 0);  lg = lg(lg > 0);  z = find(ac < 0, 1);           % autocorrelation peak
+        if ~isempty(z), [~, i] = max(ac(z:end));  s.period = lg(z + i - 1) * dt; end
+        [cc, lags] = xcorr(w, u, round(6/dt), 'coeff');
+        cc(lags < 0) = -inf;  [~, ix] = max(cc);  s.lag = lags(ix) * dt;
+    end
+end
+
+function [period, gain] = linear_mode(Xi, libfun, dvar, tau, scale)
+    % Oscillatory mode of the model linearized at its fixed point:
+    % det(s I - A - B exp(-s tau)) = 0, A = dF/dz, B = dF/dz(t - tau).
+    % Returns the period 2 pi / imag(s) and the amplitude multiplier per
+    % period exp(real(s) period) of the complex root with the largest real
+    % part (NaN if there is none).
+    period = NaN;  gain = NaN;
+    rhs = @(z, d) libfun(z(1), z(2), d) * Xi;
+    o = optimoptions('lsqnonlin', 'Display', 'off');
+    best = inf;  zs = [NaN NaN];
+    for a = [0.3 1 2]
+        for b = [0.3 1 2]
+            [z, r] = lsqnonlin(@(z) rhs(z, z(dvar))', [a b] .* scale, [0 0], 10*scale, o);
+            if r < best, best = r;  zs = z; end
+        end
+    end
+    if best > 1e-10 * max(1, max(scale))^2, return; end
+    h = 1e-6 * max(1, max(scale));  A = zeros(2);  B = zeros(2);
+    for j = 1:2
+        e = zeros(1, 2);  e(j) = h;
+        A(:,j) = (rhs(zs + e, zs(dvar)) - rhs(zs - e, zs(dvar)))' / (2*h);
+    end
+    B(:,dvar) = (rhs(zs, zs(dvar) + h) - rhs(zs, zs(dvar) - h))' / (2*h);
+    ce = @(s) det((s(1) + 1i*s(2))*eye(2) - A - B*exp(-(s(1) + 1i*s(2))*tau));
+    found = [];
+    for re0 = [-2 -1 -0.3 0 0.3]
+        for im0 = [0.5 1 1.5 2.5 4]
+            [s, r] = lsqnonlin(@(s) [real(ce(s)); imag(ce(s))], [re0 im0], [], [], o);
+            if r < 1e-12 && abs(s(2)) > 1e-3, found(end+1) = s(1) + 1i*abs(s(2)); end %#ok<AGROW>
+        end
+    end
+    if isempty(found), return; end
+    [~, k] = max(real(found));
+    period = 2*pi / imag(found(k));
+    gain   = exp(real(found(k)) * period);
 end

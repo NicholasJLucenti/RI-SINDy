@@ -76,6 +76,20 @@ for ip = 1:n_phase2
     end
 end
 
+%% ---------------- Numbers quoted in the text (Cond 2) -------------------
+win = @(T, ph) (tt >= t0_ref + ph*period) & (tt <= t0_ref + ph*period + T*period);
+bias_at = @(T, ph) 100 * (a1*mean(x1(win(T, ph))) / mean(Hx3(win(T, ph))) - xi_R_true) / xi_R_true;
+worst = @(T) max(abs(arrayfun(@(ph) bias_at(T, ph), start_phases2)));   % over 50 start phases
+fprintf('max |bias|, windows of 1 to 2 periods: %.1f%%\n', ...
+        max(abs(bias_map(:, window_lengths2 >= 1 & window_lengths2 < 2)), [], 'all'));
+Ls = 1:0.05:6;  mx = arrayfun(worst, Ls);
+for thr = [20 10]
+    k = find(arrayfun(@(i) all(mx(i:end) < thr), 1:numel(Ls)), 1);
+    fprintf('max |bias| below %d%% for every start phase once T >= %.2f periods\n', thr, Ls(k));
+end
+fprintf('max |bias|, windows of 2 to 3 periods: %.1f%%\n', max(mx(Ls >= 2 & Ls <= 3)));
+for T = 1:4, fprintf('window of exactly %d period(s): max |bias| %.2f%%\n', T, worst(T)); end
+
 %% ======================= FIGURE ========================================
 fig = figure('Color','w','Position',[80 200 1200 500]);
 tl = tiledlayout(fig, 1, 2, 'TileSpacing','compact', 'Padding','compact');
@@ -91,7 +105,6 @@ for ip = 1:numel(start_phases_frac)
     leg_h(ip) = plot(ax1, window_lengths_cycles, est_by_phase(ip,:), '-', ...
         'Color', cmap_phase(ip,:), 'LineWidth', 1.8);
 end
-xline(ax1, 2, ':', 'Color',[0.3 0.3 0.3], 'LineWidth', 1.2);
 
 % Set X-axis scale to linear with clear tick increments
 set(ax1, 'XScale', 'linear', 'YScale', 'linear');
@@ -103,7 +116,6 @@ y_ticks = unique(sort([0, default_yticks]));
 set(ax1, 'YTick', y_ticks);
 
 
-text(ax1, 2.05, yl_B(1) + 0.05*diff(yl_B), '2 periods', 'FontSize',8.5, 'Color',[0.3 0.3 0.3]);
 xlabel(ax1, 'window length T (periods)');
 ylabel(ax1, 'calculated {\xi_R} coefficient');
 title(ax1, 'Convergence on {\xi_R}=15', 'FontWeight','normal');
@@ -128,9 +140,8 @@ cb.Label.String = 'coefficient bias (%)';
 cb.Ticks = -150:10:150; % Set clear increments on colorbar
 
 hold(ax2,'on');
-xline(ax2, 2, 'k:', 'LineWidth', 1.3);
 xlabel(ax2, 'window length T (periods)');
-ylabel(ax2, 'window start phase (% of period)');
+ylabel(ax2, 'window start phase (fraction of period)');
 title(ax2,  'Start phase and window length bias in  {\xi_R}', 'FontWeight','normal');
 box(ax2,'on');
 
