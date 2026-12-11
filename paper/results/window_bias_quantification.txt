@@ -1,0 +1,12 @@
+% 2026-12-11 02:47:08  paper/window_bias_quantification.m
+
+
+Estimated period: 3.753 time units (27 peaks found)
+max |bias|, windows of 1 to 2 periods: 31.3%
+max |bias| below 20% for every start phase once T >= 1.80 periods
+max |bias| below 10% for every start phase once T >= 3.75 periods
+max |bias|, windows of 2 to 3 periods: 16.9%
+window of exactly 1 period(s): max |bias| 0.33%
+window of exactly 2 period(s): max |bias| 0.13%
+window of exactly 3 period(s): max |bias| 0.08%
+window of exactly 4 period(s): max |bias| 0.10%

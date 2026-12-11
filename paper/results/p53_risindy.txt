@@ -1,0 +1,93 @@
+% 2026-12-11 02:45:01  paper/p53_app/p53_risindy.m
+
+
+cell 1 fitted
+cell 2 fitted
+cell 3 fitted
+cell 4 fitted
+cell 5 fitted
+cell 6 fitted
+
+RI-SINDy stopping rule: K_max = 60 iterations; converged if xi_R changes by < 1% between K = 60 and K = 100.
+Settings: tau = 1.00 h, K0 = 0.40, n = 4, half-lives 30 / 30 min, lambda = 0.05, eta = 0.4, prior SpikeSlab
+
+=== RI-SINDy: identified model per cell ===
+cell 1  d(p53)/dt  = +0.664 [+0.596, +0.732] 1 -2.595 [-2.819, -2.371] x*y
+        d(Mdm2)/dt = -1.386 [-1.447, -1.326] y +1.373 [+1.311, +1.434] Hill
+cell 2  d(p53)/dt  = +0.399 [+0.351, +0.448] 1 -3.737 [-4.009, -3.465] x*y
+        d(Mdm2)/dt = -1.386 [-1.498, -1.275] y +1.920 [+1.762, +2.079] Hill
+cell 3  d(p53)/dt  = +0.533 [+0.474, +0.591] 1 -5.151 [-5.505, -4.797] x*y
+        d(Mdm2)/dt = -1.386 [-1.458, -1.314] y +1.072 [+1.011, +1.132] Hill
+cell 4  d(p53)/dt  = +0.375 [+0.321, +0.429] 1 -3.772 [-4.061, -3.483] x*y
+        d(Mdm2)/dt = -30.049 [-30.867, -29.232] y +57.073 [+55.273, +58.873] Hill   [did not converge]
+cell 5  d(p53)/dt  = +0.271 [+0.239, +0.302] 1 -5.241 [-5.673, -4.809] x*y
+        d(Mdm2)/dt = -1.386 [-1.526, -1.247] y +1.510 [+1.354, +1.666] Hill
+cell 6  d(p53)/dt  = +0.464 [+0.397, +0.531] 1 -3.973 [-4.297, -3.649] x*y
+        d(Mdm2)/dt = -1.386 [-1.477, -1.296] y +1.761 [+1.644, +1.878] Hill
+
+=== Bounded SINDy: identified model per cell ===
+cell 1  d(p53)/dt  = +0.649 1 -2.595 x*y
+        d(Mdm2)/dt = +0.656 x -1.386 y +0.625 Hill
+cell 2  d(p53)/dt  = +0.399 1 -3.737 x*y
+        d(Mdm2)/dt = +0.643 x -1.386 y +0.543 Hill
+cell 3  d(p53)/dt  = +0.533 1 -5.151 x*y
+        d(Mdm2)/dt = +0.315 x -1.386 y +0.660 Hill
+cell 4  d(p53)/dt  = +0.375 1 -3.772 x*y
+        d(Mdm2)/dt = +1.287 x -1.386 y -0.780 x*y +1.094 Hill
+cell 5  d(p53)/dt  = +0.271 1 -5.241 x*y
+        d(Mdm2)/dt = +0.184 x -1.386 y +0.433 Hill
+cell 6  d(p53)/dt  = +0.464 1 -3.973 x*y
+        d(Mdm2)/dt = +0.605 x -1.386 y +0.682 Hill
+
+(RI-SINDy brackets: 95% credible interval, coefficient +/- 1.96 posterior SD)
+
+=== Mdm2 equation across cells: mean +/- SD (cells where the term is nonzero) ===
+term                     RI-SINDy              Bounded SINDy
+x           +0.00 +/- 0.00  (0/5)      +0.62 +/- 0.38  (6/6)
+x^2         +0.00 +/- 0.00  (0/5)      +0.00 +/- 0.00  (0/6)
+y           -1.39 +/- 0.00  (5/5)      -1.39 +/- 0.00  (6/6)
+y^2         +0.00 +/- 0.00  (0/5)      +0.00 +/- 0.00  (0/6)
+x*y         +0.00 +/- 0.00  (0/5)      -0.13 +/- 0.32  (1/6)
+Hill        +1.53 +/- 0.33  (5/5)      +0.67 +/- 0.23  (6/6)
+
+Sign of xi_R before the bound xi_R >= 0: min 1.072, max 66.874 over cells (bound active in 0 cells)
+Library condition number (unit-norm columns), mean over cells: without Hill 23.7, with Hill 26.7 (ratio 1.1)
+
+=== Identified model run on its own from the first data point ===
+cell   method          lvl p53 lvl Mdm2  amp p53 amp Mdm2 sustained   period      lag RMSE p53   x/cycle
+1      data                                                              5.2      1.7                   
+       RI-SINDy            -5%      +7%     0.31     0.60         0      NaN      NaN    0.221      0.58
+       Bounded SINDy       +0%      -3%     0.15     0.26         0      NaN      NaN    0.227      0.10
+2      data                                                             10.6      1.8                   
+       RI-SINDy            +7%     +14%     0.63     0.90         1      4.3      1.6    0.263      1.88
+       Bounded SINDy      +20%     -20%     0.17     0.18         0      NaN      NaN    0.246      0.22
+3      data                                                              6.0      1.6                   
+       RI-SINDy           +10%     +14%     0.65     0.69         1      4.2      1.6    0.300      1.41
+       Bounded SINDy       +8%      +2%     0.29     0.28         0      NaN      NaN    0.253      0.53
+4      data                                                              5.7      1.4                   
+       RI-SINDy       did not converge
+       Bounded SINDy      +22%      -4%     0.11     0.19         0      NaN      NaN    0.214      0.27
+5      data                                                              7.5      2.1                   
+       RI-SINDy            +2%     -11%     0.48     0.74         1      4.6      1.6    0.285      1.86
+       Bounded SINDy      +29%     -44%     0.18     0.15         0      NaN      NaN    0.273      0.41
+6      data                                                              5.8      1.6                   
+       RI-SINDy           +16%     +20%     0.51     1.04         1      4.2      1.6    0.303      1.83
+       Bounded SINDy      +23%      -5%     0.12     0.20         0      NaN      NaN    0.283      0.33
+
+(lvl: mean of the model over the data window relative to the data mean; amp: model SD / data SD;
+ sustained: SD over 60-120 h above 0.2 x data SD; x/cycle: amplitude multiplier per cycle of the
+ linearized model at its fixed point, < 1 damped, > 1 self-sustained)
+
+=== Summary over cells (RI-SINDy: converged cells only) ===
+                                               RI-SINDy    Bounded SINDy
+Fits converged                                    5 / 6            6 / 6
+Cells with sustained oscillation                  4 / 6            0 / 6
+|mean level error| p53 (%)                8.08 +/- 5.11  17.15 +/- 10.74
+|mean level error| Mdm2 (%)              12.96 +/- 4.64  13.21 +/- 16.62
+Amplitude ratio p53                       0.52 +/- 0.14    0.17 +/- 0.06
+Amplitude ratio Mdm2                      0.79 +/- 0.17    0.21 +/- 0.05
+Amplitude multiplier per cycle            1.51 +/- 0.56    0.31 +/- 0.15
+Period, sustained cells (h)               4.33 +/- 0.19      NaN +/- NaN
+Pointwise RMSE p53                        0.27 +/- 0.03    0.25 +/- 0.03
+Pointwise RMSE Mdm2                       0.31 +/- 0.08    0.25 +/- 0.05
+Data: period 6.79 +/- 2.00 h, Mdm2 lag 1.68 +/- 0.25 h

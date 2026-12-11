@@ -1,0 +1,16 @@
+% 2026-12-11 02:57:41  paper/review_tests/runtime_normalized.m
+
+
+CPU: Intel64 Family 6 Model 197 Stepping 2, GenuineIntel | MATLAB threads: 1 | 5 repeats, median
+method                     x bounded SINDy        (range) seconds (median)
+RI-SINDy (fit only, K=60)            34.9   24.5-38.7              0.0665
+RI-SINDy (+conv. check)              90.8   66.2-98.3              0.1726
+RI loop, LS Hill                     93.1   64.0-106.7             0.1821
+Bounded SINDy                         1.0    1.0-1.0               0.0019
+Hill removed                          0.8    0.8-0.9               0.0016
+Ensemble-SINDy                       93.8   68.8-103.8             0.1751
+Nullcline-SINDy                     117.0   66.7-165.9             0.2429
+SR3, K0 n search                    152.3  108.2-324.5             0.3368
+SR3, K0 n fixed                       6.1    5.3-7.0               0.0126
+Traditional SINDy                     0.7    0.6-0.7               0.0013
+(ratio = median over datasets of the per-dataset median time / bounded SINDy time; range over datasets)

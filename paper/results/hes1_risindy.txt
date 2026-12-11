@@ -1,0 +1,29 @@
+% 2026-12-11 02:44:23  paper/hes1_app/hes1_risindy.m
+
+
+Hes1 RI-SINDy: N = 271 training points (of 301), dt = 0.050 h
+
+Stopping rule: K_max = 60; converged if xi_R changes by < 1% between K = 60 and 100: true (1.31 s)
+Settings: tau = 0.25 h, K0 = 2.7, n = 9, half-lives 24.1 / 22.3 min, lambda = 0.05, eta = 0.4, prior SpikeSlab
+
+Table 2, RI-SINDy (coefficient [95% credible interval], physical units)
+term                               mRNA                          protein
+1                                     0                                0
+M              -1.7257 [-1.917, -1.535]         +1.3184 [+0.521, +2.116]
+M^2                                   0         +0.5772 [+0.374, +0.780]
+P                                     0         -1.8650 [-2.119, -1.611]
+P^2                                   0                                0
+Hill          +9.9846 [+8.824, +11.145]                                0
+
+Sign of xi_R before the bound xi_R >= 0: 9.985 (bound active: 0)
+Condition number of the unit-norm library: without Hill 35.5, with Hill 40.9 (ratio 1.15)
+  (without the constant column: 28.3 and 36.8)
+
+Table 3, RI-SINDy (t = 0-15 h, against the interpolant)
+  mRNA     RMSE = 1.2317   Rel. L2 = 0.4882   (RMSE vs measurements 1.1181)
+  Protein  RMSE = 1.4298   Rel. L2 = 0.3762   (RMSE vs measurements 1.7829)
+  System-wide rel. L2 (both variables stacked) = 0.4137
+
+Free-running model: mean level -3% / -2%, amplitude ratio 1.07 / 0.79 (mRNA / protein)
+  sustained = 1, period 1.95 h (data 1.90 h), protein lag 0.35 h (data 0.25 h)
+  linearized mode: period 1.50 h, amplitude x 2.53 per cycle

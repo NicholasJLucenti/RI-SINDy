@@ -1,0 +1,104 @@
+% 2026-12-05 05:02:42  paper/nfkb_data_app/nfkb_figures.m
+
+
+Loaded cached results (paper/cache/nfkb_figures.mat)
+RI-SINDy system-wide rel L2 (central): TNFa 0.492, IL-1b 0.479
+
+Rates: % of all fits (non-converged count as failures) / % of converged fits
+method              noise  fits   conv      IkBa = {y, H}      p65 = {1, xy}        sustained
+RI-SINDy               0%     2   100%       50% /  50.0%      100% / 100.0%      0% /   0.0%
+RI-SINDy               2%    40    90%       58% /  63.9%       90% / 100.0%      0% /   0.0%
+RI-SINDy               5%    40    78%       60% /  77.4%       78% / 100.0%      0% /   0.0%
+RI-SINDy              10%    40    78%       60% /  77.4%       78% / 100.0%      0% /   0.0%
+RI loop, LS Hill       0%     2   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+RI loop, LS Hill       2%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+RI loop, LS Hill       5%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+RI loop, LS Hill      10%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Bounded SINDy          0%     2   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Bounded SINDy          2%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Bounded SINDy          5%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Bounded SINDy         10%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Hill removed           0%     2   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Hill removed           2%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Hill removed           5%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Hill removed          10%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Ensemble-SINDy         0%     2   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Ensemble-SINDy         2%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Ensemble-SINDy         5%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Ensemble-SINDy        10%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Nullcline-SINDy        0%     2   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Nullcline-SINDy        2%    40   100%        0% /   0.0%      100% / 100.0%      0% /   0.0%
+Nullcline-SINDy        5%    40   100%        0% /   0.0%       98% /  97.5%      2% /   2.5%
+Nullcline-SINDy       10%    40   100%        0% /   0.0%       95% /  95.0%      0% /   0.0%
+SR3, K0 n search       0%     2   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+SR3, K0 n search       2%    40   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+SR3, K0 n search       5%    40   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+SR3, K0 n search      10%    40   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+SR3, K0 n fixed        0%     2   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+SR3, K0 n fixed        2%    40   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+SR3, K0 n fixed        5%    40   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+SR3, K0 n fixed       10%    40   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+Traditional SINDy      0%     2   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+Traditional SINDy      2%    40   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+Traditional SINDy      5%    40   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+Traditional SINDy     10%    40   100%        0% /   0.0%        0% /   0.0%      0% /   0.0%
+
+Mean +/- SD over converged fits
+method              noise       amp p65      amp IkBa      RMSE p65     RMSE IkBa  rel L2 (sys)
+RI-SINDy               0%   0.35+/-0.04   0.41+/-0.04   0.24+/-0.01   0.28+/-0.01   0.49+/-0.01
+RI-SINDy               2%   0.35+/-0.03   0.41+/-0.03   0.24+/-0.01   0.28+/-0.01   0.49+/-0.01
+RI-SINDy               5%   0.34+/-0.03   0.41+/-0.03   0.24+/-0.01   0.28+/-0.01   0.49+/-0.01
+RI-SINDy              10%   0.33+/-0.03   0.40+/-0.03   0.24+/-0.01   0.28+/-0.01   0.49+/-0.01
+RI loop, LS Hill       0%   0.33+/-0.05   0.34+/-0.01   0.24+/-0.01   0.27+/-0.02   0.48+/-0.01
+RI loop, LS Hill       2%   0.33+/-0.04   0.34+/-0.01   0.24+/-0.01   0.27+/-0.01   0.48+/-0.00
+RI loop, LS Hill       5%   0.33+/-0.03   0.33+/-0.01   0.24+/-0.01   0.27+/-0.01   0.48+/-0.00
+RI loop, LS Hill      10%   0.33+/-0.04   0.33+/-0.01   0.24+/-0.01   0.27+/-0.01   0.48+/-0.00
+Bounded SINDy          0%   0.33+/-0.05   0.34+/-0.01   0.24+/-0.01   0.27+/-0.02   0.48+/-0.01
+Bounded SINDy          2%   0.33+/-0.04   0.34+/-0.01   0.24+/-0.01   0.27+/-0.01   0.48+/-0.00
+Bounded SINDy          5%   0.33+/-0.03   0.33+/-0.01   0.24+/-0.01   0.27+/-0.01   0.48+/-0.00
+Bounded SINDy         10%   0.33+/-0.04   0.33+/-0.01   0.24+/-0.01   0.27+/-0.01   0.48+/-0.00
+Hill removed           0%   0.36+/-0.06   0.18+/-0.01   0.25+/-0.00   0.27+/-0.02   0.48+/-0.01
+Hill removed           2%   0.36+/-0.04   0.18+/-0.01   0.25+/-0.00   0.27+/-0.01   0.48+/-0.01
+Hill removed           5%   0.36+/-0.04   0.18+/-0.01   0.25+/-0.00   0.27+/-0.01   0.48+/-0.01
+Hill removed          10%   0.35+/-0.05   0.17+/-0.01   0.25+/-0.00   0.27+/-0.01   0.48+/-0.01
+Ensemble-SINDy         0%   0.34+/-0.05   0.34+/-0.00   0.24+/-0.01   0.27+/-0.02   0.48+/-0.01
+Ensemble-SINDy         2%   0.33+/-0.03   0.34+/-0.01   0.24+/-0.01   0.27+/-0.01   0.48+/-0.00
+Ensemble-SINDy         5%   0.33+/-0.03   0.34+/-0.01   0.24+/-0.01   0.27+/-0.01   0.48+/-0.00
+Ensemble-SINDy        10%   0.33+/-0.04   0.33+/-0.01   0.24+/-0.01   0.27+/-0.01   0.48+/-0.00
+Nullcline-SINDy        0%   0.52+/-0.17   0.23+/-0.09   0.26+/-0.03   0.30+/-0.01   0.51+/-0.04
+Nullcline-SINDy        2%   0.55+/-0.23   0.23+/-0.07   0.26+/-0.04   0.30+/-0.01   0.52+/-0.05
+Nullcline-SINDy        5%   0.56+/-0.21   0.24+/-0.09   0.26+/-0.04   0.30+/-0.01   0.52+/-0.05
+Nullcline-SINDy       10%   0.50+/-0.16   0.23+/-0.07   0.26+/-0.03   0.30+/-0.01   0.52+/-0.04
+SR3, K0 n search       0%   0.01+/-0.02   0.31+/-0.07   0.52+/-0.04   0.53+/-0.05   0.98+/-0.02
+SR3, K0 n search       2%   0.02+/-0.01   0.31+/-0.05   0.52+/-0.03   0.53+/-0.03   0.98+/-0.01
+SR3, K0 n search       5%   0.02+/-0.02   0.31+/-0.05   0.52+/-0.03   0.53+/-0.03   0.97+/-0.01
+SR3, K0 n search      10%   0.02+/-0.02   0.31+/-0.05   0.52+/-0.03   0.53+/-0.03   0.97+/-0.01
+SR3, K0 n fixed        0%   0.01+/-0.02   0.26+/-0.13   0.52+/-0.04   0.53+/-0.05   0.97+/-0.02
+SR3, K0 n fixed        2%   0.01+/-0.01   0.26+/-0.10   0.52+/-0.03   0.53+/-0.03   0.97+/-0.02
+SR3, K0 n fixed        5%   0.01+/-0.01   0.26+/-0.10   0.52+/-0.03   0.53+/-0.03   0.97+/-0.02
+SR3, K0 n fixed       10%   0.02+/-0.02   0.26+/-0.10   0.52+/-0.03   0.53+/-0.03   0.97+/-0.02
+Traditional SINDy      0%   0.70+/-0.00   0.72+/-0.00   0.26+/-0.00   0.32+/-0.00   0.56+/-0.00
+Traditional SINDy      2%   0.70+/-0.01   0.71+/-0.01   0.26+/-0.00   0.32+/-0.00   0.56+/-0.00
+Traditional SINDy      5%   0.69+/-0.02   0.71+/-0.03   0.26+/-0.00   0.32+/-0.01   0.56+/-0.01
+Traditional SINDy     10%   0.67+/-0.04   0.70+/-0.04   0.26+/-0.01   0.32+/-0.01   0.57+/-0.01
+(rel L2 is system-wide: both variables stacked)
+
+Most frequent structures per method (converged fits, all noise levels pooled)
+RI-SINDy           regulated {y,H} 72%;  {x,y,H} 28%
+RI-SINDy           other     {1,xy} 100%
+RI loop, LS Hill   regulated {x,y,H} 100%
+RI loop, LS Hill   other     {1,xy} 100%
+Bounded SINDy      regulated {x,y,H} 100%
+Bounded SINDy      other     {1,xy} 100%
+Hill removed       regulated {x,y} 100%
+Hill removed       other     {1,xy} 100%
+Ensemble-SINDy     regulated {x,y,H} 100%
+Ensemble-SINDy     other     {1,xy} 100%
+Nullcline-SINDy    regulated {x,y,H} 95%;  {x,x^2,y,xy,H} 2%;  {x^2,y} 2%
+Nullcline-SINDy    other     {1,xy} 98%;  {xy} 1%;  {x,xy} 1%
+SR3, K0 n search   regulated {x,x^2,y,H} 100%
+SR3, K0 n search   other     {xy} 100%
+SR3, K0 n fixed    regulated {x,x^2,y,H} 100%
+SR3, K0 n fixed    other     {xy} 100%
+Traditional SINDy  regulated {1,x,x^2,y,y^2,xy,H} 61%;  {1,x,x^2,y,xy,H} 20%;  {1,x,y,y^2,xy,H} 11%
+Traditional SINDy  other     {1,x,x^2,y,y^2,xy,H} 98%;  {1,x,x^2,y,y^2,H} 2%;  {1,x,x^2,y,xy,H} 1%

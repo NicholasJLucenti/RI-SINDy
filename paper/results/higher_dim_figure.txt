@@ -1,0 +1,92 @@
+% 2026-12-05 05:11:26  paper/review_tests/higher_dim_figure.m
+
+
+Pooled repression, 3 genes (6 states), period 3.161 h, tau = 0.7, K0 = 8, n = 4, f = 1.0
+Random window phase, seed 81, 40 realizations per cell
+
+--- 2.5 samples/period, noise  0%, f = 1.0 (median kappa 0.987) ---
+   method        conv  exAll  exReg  spur     coefErr %  coefErrReg %   |HillErr| % HillErr sgn %   osc  perErr%    amp  relL2   RMSE
+   RI-SINDy       90%    80%    90%  0.11   5.4+/-  3.2   5.5+/-  3.3   5.5+/-  3.3   5.3+/-  3.6   90%     +3.6   1.53   0.12  0.402
+   LS-Hill ablation  100%    80%   100%  0.20   5.2+/-  2.6   5.2+/-  2.7   5.2+/-  2.9   1.5+/-  5.7  100%     +3.6   1.47   0.11  0.380
+   bounded SINDy  100%    80%   100%  0.20   5.2+/-  2.6   5.2+/-  2.7   5.2+/-  2.9   1.5+/-  5.7  100%     +3.6   1.47   0.11  0.380
+   Ensemble-SINDy  100%    82%   100%  0.17   5.2+/-  2.6   5.2+/-  2.7   5.2+/-  2.8   1.6+/-  5.7  100%     +3.6   1.48   0.11  0.371
+   Traditional SINDy  100%     0%     0% 65.97 24559988.9+/-29163465.9 13279601.2+/-13644132.4  37.1+/- 20.4 -22.5+/- 34.7    0%      NaN    NaN    NaN    NaN
+
+--- 2.5 samples/period, noise  2%, f = 1.0 (median kappa 0.987) ---
+   method        conv  exAll  exReg  spur     coefErr %  coefErrReg %   |HillErr| % HillErr sgn %   osc  perErr%    amp  relL2   RMSE
+   RI-SINDy       90%    85%    90%  0.06   4.5+/-  3.8   4.5+/-  4.0   4.6+/-  3.9   4.0+/-  4.6   90%     +3.5   1.51   0.09  0.296
+   LS-Hill ablation  100%    90%   100%  0.10   5.8+/-  3.1   5.9+/-  3.3   5.8+/-  3.3   0.1+/-  6.8  100%     +3.5   1.45   0.09  0.321
+   bounded SINDy  100%    90%   100%  0.10   5.8+/-  3.1   5.9+/-  3.3   5.8+/-  3.3   0.1+/-  6.8  100%     +3.5   1.44   0.10  0.324
+   Ensemble-SINDy  100%    90%   100%  0.10   5.8+/-  3.1   5.8+/-  3.3   5.8+/-  3.3   0.1+/-  6.7  100%     +3.5   1.45   0.10  0.324
+   Traditional SINDy  100%     0%     0% 65.40 807.7+/-385.3 503.2+/-289.2  45.0+/- 22.0 -40.7+/- 27.1    0%      NaN    NaN    NaN    NaN
+
+--- 2.5 samples/period, noise  5%, f = 1.0 (median kappa 0.991) ---
+   method        conv  exAll  exReg  spur     coefErr %  coefErrReg %   |HillErr| % HillErr sgn %   osc  perErr%    amp  relL2   RMSE
+   RI-SINDy       80%    75%    80%  0.06   6.4+/-  3.2   6.4+/-  3.3   6.4+/-  3.3   6.3+/-  3.6   80%     +3.6   1.55   0.13  0.425
+   LS-Hill ablation  100%    90%   100%  0.10   4.9+/-  2.7   4.9+/-  2.9   4.9+/-  3.0   2.6+/-  5.1  100%     +3.6   1.49   0.11  0.390
+   bounded SINDy  100%    90%   100%  0.10   4.9+/-  2.7   4.9+/-  2.9   4.9+/-  3.0   2.6+/-  5.1  100%     +3.6   1.48   0.11  0.390
+   Ensemble-SINDy  100%    90%   100%  0.10   4.9+/-  2.7   4.9+/-  2.9   4.9+/-  3.0   2.7+/-  5.1  100%     +3.6   1.48   0.11  0.388
+   Traditional SINDy  100%     0%     0% 65.08 425.9+/-208.7 275.2+/-207.9  32.8+/- 12.1 -28.3+/- 17.4    0%      NaN    NaN    NaN    NaN
+
+--- 2.5 samples/period, noise 10%, f = 1.0 (median kappa 0.988) ---
+   method        conv  exAll  exReg  spur     coefErr %  coefErrReg %   |HillErr| % HillErr sgn %   osc  perErr%    amp  relL2   RMSE
+   RI-SINDy       90%    68%    90%  0.31   5.0+/-  3.6   5.0+/-  3.7   4.8+/-  3.7   4.1+/-  4.5   90%     +3.6   1.54   0.10  0.327
+   LS-Hill ablation  100%    75%   100%  0.30   5.0+/-  3.1   5.0+/-  3.2   4.8+/-  3.3   0.6+/-  5.9  100%     +3.6   1.47   0.10  0.329
+   bounded SINDy  100%    75%   100%  0.30   5.0+/-  3.1   5.0+/-  3.2   4.8+/-  3.3   0.6+/-  5.9  100%     +3.5   1.47   0.10  0.331
+   Ensemble-SINDy  100%    75%   100%  0.30   4.9+/-  3.1   4.9+/-  3.2   4.8+/-  3.3   0.6+/-  5.8  100%     +3.6   1.48   0.10  0.330
+   Traditional SINDy  100%     0%     0% 64.42 236.2+/- 86.9 150.4+/- 81.5  36.2+/- 14.6 -32.6+/- 18.6    0%      NaN    NaN    NaN    NaN
+
+--- 6.0 samples/period, noise  0%, f = 1.0 (median kappa 0.994) ---
+   method        conv  exAll  exReg  spur     coefErr %  coefErrReg %   |HillErr| % HillErr sgn %   osc  perErr%    amp  relL2   RMSE
+   RI-SINDy       80%    80%    80%  0.00   2.6+/-  0.8   2.7+/-  0.9   2.7+/-  0.9   0.4+/-  2.8   80%     +3.4   1.46   0.12  0.402
+   LS-Hill ablation  100%   100%   100%  0.00   1.6+/-  1.4   1.7+/-  1.4   1.6+/-  1.4  -0.5+/-  2.1  100%     +3.4   1.45   0.11  0.366
+   bounded SINDy  100%   100%   100%  0.00   1.6+/-  1.4   1.6+/-  1.4   1.6+/-  1.4  -0.5+/-  2.1  100%     +3.4   1.46   0.11  0.366
+   Ensemble-SINDy  100%   100%   100%  0.00   1.6+/-  1.3   1.6+/-  1.4   1.6+/-  1.4  -0.5+/-  2.1  100%     +3.4   1.46   0.11  0.366
+   Traditional SINDy  100%     0%     0% 65.85 1076152.7+/-1372372.1 843244.6+/-1383095.8  97.4+/- 15.2 -97.4+/- 15.2    0%      NaN    NaN    NaN    NaN
+
+--- 6.0 samples/period, noise  2%, f = 1.0 (median kappa 0.995) ---
+   method        conv  exAll  exReg  spur     coefErr %  coefErrReg %   |HillErr| % HillErr sgn %   osc  perErr%    amp  relL2   RMSE
+   RI-SINDy       88%    88%    88%  0.00   2.3+/-  0.9   2.3+/-  0.9   2.3+/-  0.9   0.0+/-  2.5   88%     +3.4   1.46   0.08  0.285
+   LS-Hill ablation  100%   100%   100%  0.00   1.8+/-  1.2   1.8+/-  1.2   1.8+/-  1.2  -0.4+/-  2.2  100%     +3.4   1.46   0.08  0.281
+   bounded SINDy  100%   100%   100%  0.00   1.8+/-  1.2   1.8+/-  1.2   1.8+/-  1.2  -0.4+/-  2.2  100%     +3.4   1.46   0.08  0.280
+   Ensemble-SINDy  100%   100%   100%  0.00   1.8+/-  1.1   1.8+/-  1.2   1.8+/-  1.2  -0.3+/-  2.1  100%     +3.4   1.46   0.08  0.280
+   Traditional SINDy  100%     0%     0% 61.73 124.7+/- 17.4 111.0+/- 16.8  95.0+/- 12.6 -95.0+/- 12.6    0%      NaN    NaN   0.35  1.174
+
+--- 6.0 samples/period, noise  5%, f = 1.0 (median kappa 0.996) ---
+   method        conv  exAll  exReg  spur     coefErr %  coefErrReg %   |HillErr| % HillErr sgn %   osc  perErr%    amp  relL2   RMSE
+   RI-SINDy       72%    65%    72%  0.10   2.2+/-  1.1   2.3+/-  1.1   2.2+/-  1.1   0.1+/-  2.5   72%     +3.4   1.48   0.09  0.312
+   LS-Hill ablation  100%    90%   100%  0.10   1.8+/-  1.3   1.8+/-  1.3   1.7+/-  1.3  -0.3+/-  2.1  100%     +3.4   1.47   0.08  0.287
+   bounded SINDy  100%    92%   100%  0.07   1.8+/-  1.3   1.8+/-  1.3   1.7+/-  1.3  -0.3+/-  2.1  100%     +3.3   1.47   0.08  0.284
+   Ensemble-SINDy  100%    95%   100%  0.05   1.8+/-  1.2   1.8+/-  1.3   1.7+/-  1.3  -0.3+/-  2.1  100%     +3.3   1.47   0.08  0.285
+   Traditional SINDy  100%     0%     0% 60.40 113.4+/- 15.9  99.2+/- 14.6  89.4+/- 15.6 -89.4+/- 15.6    0%      NaN    NaN   0.15  0.479
+
+--- 6.0 samples/period, noise 10%, f = 1.0 (median kappa 0.996) ---
+   method        conv  exAll  exReg  spur     coefErr %  coefErrReg %   |HillErr| % HillErr sgn %   osc  perErr%    amp  relL2   RMSE
+   RI-SINDy       65%    30%    65%  0.58   2.8+/-  1.3   2.8+/-  1.4   2.6+/-  1.3   0.3+/-  2.9   65%     +3.4   1.52   0.13  0.425
+   LS-Hill ablation  100%    52%   100%  0.50   2.3+/-  1.3   2.3+/-  1.3   2.1+/-  1.3   0.0+/-  2.5  100%     +3.4   1.51   0.10  0.341
+   bounded SINDy  100%    57%    95%  0.45   2.4+/-  1.4   2.3+/-  1.5   2.2+/-  1.4   0.1+/-  2.6  100%     +3.3   1.51   0.10  0.338
+   Ensemble-SINDy  100%    57%    98%  0.45   2.4+/-  1.4   2.3+/-  1.4   2.2+/-  1.4   0.1+/-  2.6  100%     +3.3   1.51   0.10  0.338
+   Traditional SINDy  100%     0%     0% 59.00 106.1+/- 14.4  90.6+/- 18.3  82.2+/- 18.9 -82.2+/- 18.9    0%      NaN    NaN    NaN    NaN
+
+=== FIGURE SUMMARY: 2.5 samples/period, f = 1.0, metrics over converged fits ===
+   method              noise  conv   exact     osc   |HillErr| %   relL2
+   RI-SINDy               0%   90%     89%    100%    5.5+/-  3.3   0.119
+   RI-SINDy               2%   90%     94%    100%    4.6+/-  3.9   0.086
+   RI-SINDy               5%   80%     94%    100%    6.4+/-  3.3   0.125
+   RI-SINDy              10%   90%     75%    100%    4.8+/-  3.7   0.096
+   LS-Hill ablation       0%  100%     80%    100%    5.2+/-  2.9   0.112
+   LS-Hill ablation       2%  100%     90%    100%    5.8+/-  3.3   0.094
+   LS-Hill ablation       5%  100%     90%    100%    4.9+/-  3.0   0.115
+   LS-Hill ablation      10%  100%     75%    100%    4.8+/-  3.3   0.097
+   bounded SINDy          0%  100%     80%    100%    5.2+/-  2.9   0.112
+   bounded SINDy          2%  100%     90%    100%    5.8+/-  3.3   0.096
+   bounded SINDy          5%  100%     90%    100%    4.9+/-  3.0   0.115
+   bounded SINDy         10%  100%     75%    100%    4.8+/-  3.3   0.098
+   Ensemble-SINDy         0%  100%     82%    100%    5.2+/-  2.8   0.110
+   Ensemble-SINDy         2%  100%     90%    100%    5.8+/-  3.3   0.095
+   Ensemble-SINDy         5%  100%     90%    100%    4.9+/-  3.0   0.114
+   Ensemble-SINDy        10%  100%     75%    100%    4.8+/-  3.3   0.097
+   Traditional SINDy      0%  100%      0%      0%   37.1+/- 20.4     NaN
+   Traditional SINDy      2%  100%      0%      0%   45.0+/- 22.0     NaN
+   Traditional SINDy      5%  100%      0%      0%   32.8+/- 12.1     NaN
+   Traditional SINDy     10%  100%      0%      0%   36.2+/- 14.6     NaN
